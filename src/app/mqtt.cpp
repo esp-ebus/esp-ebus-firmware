@@ -14,6 +14,7 @@
 #include "app/ebus_accessor.hpp"
 #include "app/mqtt_ha.hpp"
 #include "app/mqtt_topic.hpp"
+#include "app/telegram.hpp"
 #include "ebus/detail/json_reader.hpp"
 #include "ebus/detail/json_writer.hpp"
 #include "ebus/status.hpp"
@@ -138,6 +139,7 @@ void Mqtt::setup(const char* id) {
   root_topic_ = "ebus/" + unique_id_ + "/";
   will_topic_ = root_topic_ + "available";
   request_topic_ = root_topic_ + "request";
+  telegram_topic_ = root_topic_ + "telegram/send";
   offline_payload_ = "{\"value\":\"offline\"}";
 
   mqtt_cfg_.credentials.client_id = client_id_.c_str();
@@ -188,6 +190,7 @@ void Mqtt::setRootTopic(const std::string& topic) {
   }
   will_topic_ = root_topic_ + "available";
   request_topic_ = root_topic_ + "request";
+  telegram_topic_ = root_topic_ + "telegram/send";
 
   // Refresh pointers in config after string modification
   mqtt_cfg_.session.last_will.topic = will_topic_.c_str();
@@ -220,7 +223,8 @@ void Mqtt::enqueueOutgoing(const OutgoingAction& action) {
   // the CONNECTED handler itself.
   if (!instance_->connected_ && (action.type == OutgoingActionType::data ||
                                  action.type == OutgoingActionType::update ||
-                                 action.type == OutgoingActionType::error))
+                                 action.type == OutgoingActionType::error ||
+                                 action.type == OutgoingActionType::telegram))
     return;
 
   if (xQueueSend(instance_->outgoing_queue_, &action, 0) != pdPASS) {
@@ -273,6 +277,36 @@ void Mqtt::publishData(const std::string& id,
 void Mqtt::publishError(const ebus::ProtocolInfo& info) {
   if (!instance_ || !instance_->enabled_) return;
   enqueueOutgoing(OutgoingAction(info));
+}
+
+void Mqtt::onProtocolInfo(const ebus::ProtocolInfo& info) {
+  if (info.session_id == 0) return;
+
+  bool matched = false;
+  {
+    std::lock_guard<std::mutex> lock(telegram_mutex_);
+    for (uint32_t& session_id : pending_telegrams_) {
+      if (session_id == info.session_id) {
+        session_id = 0;
+        matched = true;
+        break;
+      }
+    }
+  }
+  if (matched) {
+    if (!enabled_ || !connected_ || outgoing_queue_ == nullptr) {
+      telegram_response_drops_.fetch_add(1, std::memory_order_relaxed);
+      return;
+    }
+    OutgoingAction action(info, OutgoingActionType::telegram);
+    if (xQueueSend(outgoing_queue_, &action, 0) != pdPASS) {
+      queue_dropped_.fetch_add(1, std::memory_order_relaxed);
+      telegram_response_drops_.fetch_add(1, std::memory_order_relaxed);
+      return;
+    }
+    ebus::updateMaxAtomic(max_outgoing_,
+                          uxQueueMessagesWaiting(outgoing_queue_));
+  }
 }
 
 void Mqtt::publishValue(std::string_view key) {
@@ -371,6 +405,16 @@ void Mqtt::taskFunc(void* arg) {
                          outgoing_storage, &outgoing_cb);
 
   while (self->task_should_run_) {
+    const uint32_t telegram_drops =
+        self->telegram_response_drops_.exchange(0, std::memory_order_relaxed);
+    if (telegram_drops > 0) {
+      char warning[96];
+      snprintf(warning, sizeof(warning),
+               "[MQTT] Dropped %u telegram response(s)",
+               static_cast<unsigned>(telegram_drops));
+      logger.warn(warning);
+    }
+
     if (self->enabled_) {
       uint32_t current_millis = (uint32_t)(esp_timer_get_time() / 1000ULL);
       if (self->connected_ &&
@@ -467,6 +511,17 @@ void Mqtt::taskFunc(void* arg) {
                                 });
             break;
           }
+          case OutgoingActionType::telegram: {
+            action.protocol_info.master_view = action.master;
+            action.protocol_info.slave_view = action.slave;
+            self->publishStream(
+                "telegram/received", 0, false,
+                [&action](const ebus::JsonChunkVisitor& visitor) {
+                  ebus::detail::JsonWriter writer(visitor);
+                  Telegram::writeTransaction(writer, action.protocol_info);
+                });
+            break;
+          }
           case OutgoingActionType::data: {
             self->publishStream("response", 0, false,
                                 [&](const ebus::JsonChunkVisitor& v) {
@@ -543,6 +598,15 @@ void Mqtt::eventHandler(void* handler_args, esp_event_base_t base,
         self->pending_subs_[self->pending_subs_count_].msg_id = msg_id1;
         self->pending_subs_count_++;
       }
+      int msg_id3 = esp_mqtt_client_subscribe(self->client_,
+                                              self->telegram_topic_.c_str(), 0);
+      if (msg_id3 > 0 && self->pending_subs_count_ < self->max_pending_subs_) {
+        snprintf(self->pending_subs_[self->pending_subs_count_].topic,
+                 sizeof(self->pending_subs_[self->pending_subs_count_].topic),
+                 "%s", self->telegram_topic_.c_str());
+        self->pending_subs_[self->pending_subs_count_].msg_id = msg_id3;
+        self->pending_subs_count_++;
+      }
       // Simplified control topic: ebus/<id>/set/#
       std::string set_topic = self->root_topic_ + "set/#";
       int msg_id2 =
@@ -572,6 +636,10 @@ void Mqtt::eventHandler(void* handler_args, esp_event_base_t base,
       self->connected_ = false;
       self->pending_subs_count_ =
           0;  // Clear pending subscriptions for reconnect
+      {
+        std::lock_guard<std::mutex> lock(self->telegram_mutex_);
+        self->pending_telegrams_.fill(0);
+      }
     } break;
     case MQTT_EVENT_SUBSCRIBED: {
       for (size_t i = 0; i < self->pending_subs_count_; ++i) {
@@ -627,6 +695,8 @@ void Mqtt::eventHandler(void* handler_args, esp_event_base_t base,
           self->handleWrite(payload);
         else if (id_view == "restart")
           restart();
+      } else if (topic_sv == self->telegram_topic_) {
+        self->handleTelegram(payload);
       } else if (topic_sv.length() > self->root_topic_.length() + 4 &&
                  topic_sv.compare(0, self->root_topic_.length() + 4,
                                   self->root_topic_ + "set/") == 0) {
@@ -647,6 +717,49 @@ void Mqtt::eventHandler(void* handler_args, esp_event_base_t base,
       logger.warn("[MQTT] Unhandled event " + std::to_string(event_id));
     } break;
   }
+}
+
+void Mqtt::handleTelegram(std::string_view payload) {
+  ebus::detail::JsonReader reader(payload);
+  std::string_view hex;
+  if (reader.next() == ebus::detail::JsonReader::Token::object_start) {
+    reader.forEachField(
+        [&](std::string_view key, ebus::detail::JsonReader& value) {
+          if (key == "hex" &&
+              value.next() == ebus::detail::JsonReader::Token::string) {
+            hex = value.value();
+          }
+          return true;
+        });
+  }
+
+  std::string_view error;
+  uint32_t session_id = 0;
+  {
+    std::lock_guard<std::mutex> lock(telegram_mutex_);
+    uint32_t* free_request = nullptr;
+    for (uint32_t& pending_id : pending_telegrams_) {
+      if (pending_id == 0) {
+        free_request = &pending_id;
+        break;
+      }
+    }
+    if (free_request == nullptr) {
+      error = "queue_full";
+    } else {
+      session_id = Telegram::enqueueHex(hex, error);
+      if (session_id != 0) *free_request = session_id;
+    }
+  }
+  if (session_id == 0) publishTelegramFailure(error);
+}
+
+void Mqtt::publishTelegramFailure(std::string_view reason) {
+  publishStream("telegram/received", 0, false,
+                [reason](const ebus::JsonChunkVisitor& visitor) {
+                  ebus::detail::JsonWriter writer(visitor);
+                  Telegram::writeFailure(writer, reason);
+                });
 }
 
 void Mqtt::handleRead(std::string_view payload) {

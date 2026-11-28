@@ -18,7 +18,7 @@ set(PROJECT_ROOT ${CMAKE_CURRENT_LIST_DIR}/..)
 # ebus source: local working tree when the lib/ebus symlink is present,
 # pinned FetchContent otherwise (CI has no symlink). Keep EBUS_PIN in sync
 # with the lib_deps pin in platformio.ini.
-set(EBUS_PIN d967d13e4de5b0de60b799196303fe4068d032ab)
+set(EBUS_PIN 3f6cb66b2863dd10bed829cfcc62c4b21fc4f9cd)
 if(EXISTS ${PROJECT_ROOT}/lib/ebus/CMakeLists.txt)
     set(EBUS_SOURCE_DIR ${PROJECT_ROOT}/lib/ebus)
     # No host utilities in test builds (faster configure/build).
@@ -101,6 +101,7 @@ add_library(app_test_support STATIC
     ${PROJECT_ROOT}/src/app/ebus_accessor.cpp
     ${PROJECT_ROOT}/src/app/ha_profile.cpp
     ${PROJECT_ROOT}/src/app/mqtt_ha.cpp
+    ${PROJECT_ROOT}/src/app/telegram.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/mocks/system/logger_stub.cpp
 )
 target_link_libraries(app_test_support PUBLIC
@@ -132,6 +133,7 @@ add_executable(api_tests
     ${PROJECT_ROOT}/src/api/network_api.cpp
     ${PROJECT_ROOT}/src/api/status_api.cpp
     ${PROJECT_ROOT}/src/api/system_api.cpp
+    ${PROJECT_ROOT}/src/api/telegram_api.cpp
     ${PROJECT_ROOT}/src/api/values_api.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/api/values_api_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/api/adc_api_tests.cpp
@@ -144,6 +146,7 @@ add_executable(api_tests
     ${CMAKE_CURRENT_SOURCE_DIR}/api/network_api_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/api/status_api_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/api/system_api_tests.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/api/telegram_api_tests.cpp
 )
 target_link_libraries(api_tests PRIVATE
     api_test_support

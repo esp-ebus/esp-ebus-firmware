@@ -27,6 +27,7 @@
 #include "system/upgrade_manager.hpp"
 
 #if defined(EBUS_INTERNAL)
+#include "api/telegram_api.hpp"
 #include "app/command_manager.hpp"
 #include "app/cron.hpp"
 #include "app/ebus_accessor.hpp"
@@ -204,6 +205,7 @@ bool App::initServices() {
   runtime_config.network.port_regular = 3333;
   runtime_config.network.port_readonly = 3334;
   runtime_config.network.port_enhanced = 3335;
+  runtime_config.network.port_telegram = 3336;
 
   // Device
   runtime_config.device.scan_on_startup = false;
@@ -243,6 +245,7 @@ bool App::initServices() {
   runtime_config.network.port_regular = 3333;
   runtime_config.network.port_readonly = 3334;
   runtime_config.network.port_enhanced = 3335;
+  runtime_config.network.port_telegram = 3336;
 
   // Device
   runtime_config.device.scan_on_startup = config_.bus.scan_on_startup;
@@ -281,6 +284,8 @@ bool App::initServices() {
   getEbusController().setProtocolCallback(
       [this](const ebus::ProtocolInfo& info) {
         monitor_.enqueueProtocolInfo(info);
+        TelegramApi::onProtocolInfo(info);
+        mqtt_.onProtocolInfo(info);
       });
 
   getEbusController().setReactiveCallback([this](

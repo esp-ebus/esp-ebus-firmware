@@ -20,6 +20,8 @@ It turns the adapter into a **network-connected eBUS interface** with TCP, MQTT,
 - 🔌 Connects to **eBUS heating systems** (Vaillant and other eBUS-compatible HVAC equipment)
 - 📡 Connects the physical eBUS line to a network over **Wi-Fi**
 - 🌍 Exposes eBUS traffic over **TCP sockets** compatible with tools like `ebusd`
+- 🔁 Supports full-telegram TCP transactions, plus raw-telegram HTTP/MQTT
+  pass-through in the INTERNAL variant
 - 📊 Publishes data to **MQTT** for smart home integration
 - 🏠 Supports **Home Assistant autodiscovery**
 - ⚙️ Provides a **web interface** for configuration and diagnostics
@@ -29,10 +31,13 @@ It turns the adapter into a **network-connected eBUS interface** with TCP, MQTT,
 - **Bridge** (`esp32-c3`, default) — transparent bus interface for external
   software like `ebusd` on another host. No autonomous participation.
 - **INTERNAL** (`esp32-c3-internal`) — autonomous participant: polls,
-  commands, MQTT/HA on-device, no external software needed.
+  commands, MQTT/HA on-device, no external software needed. It also provides
+  full-telegram TCP transactions on port 3336 and raw-telegram HTTP/MQTT APIs.
 
 Details: wiki [5. Bridge mode](https://github.com/danielkucera/esp-ebus/wiki/5.-Bridge-mode) and
 [6. Internal mode](https://github.com/danielkucera/esp-ebus/wiki/6.-Internal-mode).
+For current HTTP/MQTT endpoint details, use the checked-in
+[`doc/api.md`](doc/api.md) contract.
 
 ---
 
@@ -87,6 +92,10 @@ simulation. For command and HTTP API examples, see
 [`doc/commands.md`](doc/commands.md); the normative API contract in
 [`doc/api.md`](doc/api.md) and the command JSON schema in
 [`doc/command-schema.md`](doc/command-schema.md).
+
+For local eBUS library development, `lib/ebus` may be a symlink to a separate
+checkout or a copied library source tree; see [`CONTRIBUTING.md`](CONTRIBUTING.md)
+for the build and dependency-pin details.
 
 ---
 

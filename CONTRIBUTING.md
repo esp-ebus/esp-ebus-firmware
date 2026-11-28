@@ -58,12 +58,14 @@ To maintain stability and security on the ESP32-C3, the application follows a se
 | **Command Management** | **Yes** | No | Bulk RPC operations are resource-heavy and unsafe over MQTT. |
 | **System (Wipe/Restart)** | **Yes** | No | Prevent remote bricking; requires local network access. |
 | **Control (Value Write)** | **Yes** | **Yes** | HTTP for manual UI control; MQTT for automation. |
+| **Raw Telegram Send** | **Yes** | **Yes** | Ad-hoc telegram pass-through; TCP is available for full transaction clients. |
 
 ## Key Components
 
 *   **ebus Library (`lib/ebus`)**: The core eBUS protocol stack, handling bus communication, arbitration, message processing, and scheduling.
 *   **CommandManager (`include/app/command_manager.hpp`, `src/app/command_manager.cpp`)**: Manages eBUS command configurations and their associated data, including persistence to LittleFS.
 *   **Mqtt (`include/app/mqtt.hpp`, `src/app/mqtt.cpp`)**: Handles MQTT communication for publishing values and receiving commands.
+*   **Telegram (`include/app/telegram.hpp`, `src/app/telegram.cpp`)**: Validates and enqueues raw telegram requests and serializes transaction results for HTTP and MQTT.
 *   **MqttHA (`include/app/mqtt_ha.hpp`, `src/app/mqtt_ha.cpp`)**: Handles Home Assistant MQTT auto-discovery.
 *   **Cron (`include/app/cron.hpp`, `src/app/cron.cpp`)**: Manages scheduled eBUS write operations based on cron-like expressions.
 *   **Http (`include/network/http.hpp`, `src/network/http.cpp`)**: Sets up the web server and HTTP routes.

@@ -82,6 +82,34 @@ curl -X POST \
   http://<device-ip>/api/v1/app/values/write
 ```
 
+## Send a raw telegram
+
+The HTTP and MQTT forms accept `ZZ PB SB NN [Data]`; the adapter supplies
+its own source address and generates the CRC. HTTP waits for the transaction
+result; MQTT publishes it asynchronously to `telegram/received`. Full contract:
+[`doc/api.md`](api.md#post-apiv1apptelegramsends).
+
+```bash
+curl -X POST \
+  -H "Content-Type: application/json" \
+  -d '{"hex":"15 07 04 00"}' \
+  http://<device-ip>/api/v1/app/telegram/send
+
+# MQTT: run the subscriber in one terminal (replace <unique-id> and broker)
+mosquitto_sub -h <broker> -t 'ebus/<unique-id>/telegram/received'
+```
+
+In another terminal, publish a telegram:
+
+```bash
+mosquitto_pub -h <broker> -t 'ebus/<unique-id>/telegram/send' \
+  -m '{"hex":"15 07 04 00"}'
+
+# Direct TCP transaction client (library listener, port 3336)
+python3 lib/ebus/tools/telegram_client.py \
+  --host <device-ip> "15 07 04 00"
+```
+
 ## Bus device scan (POST, empty body)
 
 ```bash

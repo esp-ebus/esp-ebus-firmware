@@ -15,6 +15,7 @@
 #include "api/network_api.hpp"
 #include "api/status_api.hpp"
 #include "api/system_api.hpp"
+#include "api/telegram_api.hpp"
 #include "api/values_api.hpp"
 #include "app/command_manager.hpp"
 #include "main.hpp"
@@ -141,6 +142,8 @@ void setupHttpHandlers() {
 
   static ValuesApi values_api(command_manager);
   values_api.registerHandlers(config_server);
+
+  TelegramApi::registerHandlers(config_server);
 
   static DevicesApi devices_api;
   devices_api.registerHandlers(config_server);
