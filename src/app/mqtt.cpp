@@ -636,9 +636,17 @@ void Mqtt::eventHandler(void* handler_args, esp_event_base_t base,
       self->connected_ = false;
       self->pending_subs_count_ =
           0;  // Clear pending subscriptions for reconnect
+      uint32_t orphaned_telegrams = 0;
       {
         std::lock_guard<std::mutex> lock(self->telegram_mutex_);
+        for (const uint32_t session_id : self->pending_telegrams_) {
+          if (session_id != 0) ++orphaned_telegrams;
+        }
         self->pending_telegrams_.fill(0);
+      }
+      if (orphaned_telegrams > 0) {
+        self->telegram_response_drops_.fetch_add(orphaned_telegrams,
+                                                 std::memory_order_relaxed);
       }
     } break;
     case MQTT_EVENT_SUBSCRIBED: {

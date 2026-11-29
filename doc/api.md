@@ -203,6 +203,8 @@ MAC), configurable (`rootTopic`); a custom root gets a trailing `/`.
   immediately. The generated `session_id` correlates the result; MQTT
   delivery is not retained and a result can be lost if the client is
   disconnected or the outgoing queue is full.
+  Pending results cleared on disconnect are counted and logged as dropped
+  telegram responses.
   Failures use the same error reasons as the HTTP telegram endpoint.
 
 ### Value payload modes (`mqttPayload`)

@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "app/ebus_accessor.hpp"
+#include "ebus/priority.hpp"
 
 inline bool configureHostEbusController() {
   auto& controller = getEbusController();
@@ -25,7 +26,7 @@ struct QueueGuard {
     const uint8_t message[] = {0x50, 0xb5, 0x09, 0x04, 0x0e, 0x33, 0x00, 0x00};
     for (unsigned i = 0; i < 1024; ++i) {
       const uint32_t id = getEbusController().enqueue(
-          app::priority::send, ebus::ByteView(message, sizeof(message)));
+          ebus::priority::send, ebus::ByteView(message, sizeof(message)));
       if (id == 0) return true;  // Queue is full.
       ids.push_back(id);
     }

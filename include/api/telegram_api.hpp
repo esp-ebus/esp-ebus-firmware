@@ -18,6 +18,8 @@ class TelegramApi {
   static void onProtocolInfo(const ebus::ProtocolInfo& info);
 
  private:
+  friend class TelegramApiTestAccess;
+
   static constexpr size_t max_pending_requests_ = 16;
   static constexpr uint32_t response_timeout_ms_ = 5000;
 

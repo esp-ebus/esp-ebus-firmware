@@ -108,7 +108,7 @@ esp_err_t TelegramApi::handleSend(httpd_req_t* req) {
   std::string response;
   ebus::detail::JsonWriter writer(
       [&response](std::string_view chunk) { response.append(chunk); });
-  Telegram::writeTransaction(writer, completion.info);
+  Telegram::writeTransaction(writer, completion);
   HttpUtils::sendResponse(req, "200 OK", "application/json;charset=utf-8",
                           response);
   return ESP_OK;
@@ -165,13 +165,7 @@ bool TelegramApi::wait(uint32_t session_id, Telegram::Completion& completion) {
   const bool completed =
       completed_.wait_for(lock, std::chrono::milliseconds(response_timeout_ms_),
                           [request]() { return request->completed; });
-  if (completed) {
-    completion = request->completion;
-    completion.info.master_view = ebus::ByteView(
-        completion.master.data(), request->completion.info.master_view.size());
-    completion.info.slave_view = ebus::ByteView(
-        completion.slave.data(), request->completion.info.slave_view.size());
-  }
+  if (completed) completion = request->completion;
   *request = PendingRequest{};
   return completed;
 }

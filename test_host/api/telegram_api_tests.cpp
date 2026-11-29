@@ -10,13 +10,24 @@
 #include <thread>
 
 #include "api/http_stub_state.hpp"
+#include "api/telegram_api.hpp"
 #include "app/ebus_test_helpers.hpp"
 #include "app/telegram.hpp"
 #include "network/http_utils.hpp"
 
-#define private public
-#include "api/telegram_api.hpp"
-#undef private
+class TelegramApiTestAccess {
+ public:
+  static uint32_t pendingSessionId() {
+    TelegramApi* instance = TelegramApi::instance_;
+    if (instance == nullptr) return 0;
+
+    std::lock_guard<std::mutex> lock(instance->mutex_);
+    for (const auto& pending : instance->pending_) {
+      if (pending.occupied) return pending.session_id;
+    }
+    return 0;
+  }
+};
 
 TEST_CASE("Telegram hex parsing validates raw frames", "[telegram_api]") {
   std::array<uint8_t, Telegram::max_telegram_bytes> payload{};
@@ -120,15 +131,7 @@ TEST_CASE("Telegram HTTP response matches its protocol completion",
   const auto deadline =
       std::chrono::steady_clock::now() + std::chrono::seconds(1);
   while (std::chrono::steady_clock::now() < deadline && session_id == 0) {
-    {
-      std::lock_guard<std::mutex> lock(TelegramApi::instance_->mutex_);
-      for (const auto& pending : TelegramApi::instance_->pending_) {
-        if (pending.occupied) {
-          session_id = pending.session_id;
-          break;
-        }
-      }
-    }
+    session_id = TelegramApiTestAccess::pendingSessionId();
     if (session_id == 0) {
       std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }

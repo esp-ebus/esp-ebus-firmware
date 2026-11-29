@@ -33,6 +33,7 @@
 #include "app/ebus_accessor.hpp"
 #include "app/mqtt.hpp"
 #include "app/mqtt_ha.hpp"
+#include "ebus/priority.hpp"
 #include "system/system_monitor.hpp"
 #else
 #include "bridge/bus_type.hpp"
@@ -370,7 +371,8 @@ bool App::initServices() {
     if (cmd->getActive() && read_len > 0) {
       std::string_view key = cmd->getKey();
       uint32_t id = getEbusController().addPollItem(
-          3, ebus::ByteView(read_buf, read_len), cmd->getInterval() * 1000);
+          ebus::priority::schedule, ebus::ByteView(read_buf, read_len),
+          cmd->getInterval() * 1000);
       char log_buf[128];
       snprintf(log_buf, sizeof(log_buf),
                "Re-registering Poll ID %lu for key '%.*s'", (unsigned long)id,

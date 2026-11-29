@@ -15,6 +15,7 @@
 #include <ebus/detail/json_reader.hpp>
 #include <ebus/detail/json_writer.hpp>
 #include <ebus/detail/protocol_limits.hpp>
+#include <ebus/priority.hpp>
 #include <limits>
 #ifdef EBUS_COMMANDS_FILE_PATH
 #include <unistd.h>
@@ -556,7 +557,7 @@ bool CommandManager::queueWrite(std::string_view key, ebus::ByteView message) {
   if (command == nullptr) return false;
 
   const auto session_id = getEbusController().enqueue(
-      app::priority::send, message, command->getWriteSessionId());
+      ebus::priority::send, message, command->getWriteSessionId());
   if (session_id == 0) return false;
   command->setWriteSessionId(session_id);
   return true;
