@@ -72,9 +72,9 @@ Commands are defined as a JSON array of objects. Each command object specifies a
   `Buffer/#` subscribes to all Buffer values. Home Assistant always uses
   exactly one `state_topic` per entity regardless of topic depth; the `/`
   is only rewritten to `_` for the HA `object_id` (HA ids forbid `/`). The
-  generator (`tools/ebus-profile-gen`) emits the upstream TypeSpec model
+  generator ([`ebus-profile-gen`](https://github.com/esp-ebus/ebus-profile-gen)) emits the upstream TypeSpec model
   name verbatim in PascalCase (e.g. `"CompStartsHwc"`) with no slashes —
-  see [`tools/ebus-profile-gen/README.md`](../tools/ebus-profile-gen/README.md).
+  see the [generator README](https://github.com/esp-ebus/ebus-profile-gen#readme).
 - **`zz`** *(hex string)*: 1-byte destination address of the telegram (e.g. `"08"`).
 - **`pbsb`** *(hex string)*: First 2 bytes (`PB SB`) of the read id without `zz` (e.g. `"b509"`). `""` for write-only commands.
 - **`dx`** *(hex string, optional)*: Read id tail `DD...` (0–4 bytes, e.g. `"290100"`); the read id is `pbsb` + `dx`. The read telegram is built as `zz PB SB NN dx...` with `NN = len(dx)` (example: `"08"` + `"b509"` + `"290100"` → `08b50903290100`).

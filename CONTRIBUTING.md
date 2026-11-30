@@ -106,6 +106,14 @@ ctest --test-dir test_host/build -j$(nproc) --timeout 10 --output-on-failure
 
 `test_host` resolves the ebus library itself (local `lib/ebus` symlink or pinned FetchContent — `EBUS_PIN` must match the `lib_deps` pin); sanitizer runs pass `-DDISABLE_CATCH_DISCOVERY=ON`.
 
+### Standalone Profile Generator
+
+The profile generator is maintained separately in
+[esp-ebus/ebus-profile-gen](https://github.com/esp-ebus/ebus-profile-gen).
+See its [testing instructions](https://github.com/esp-ebus/ebus-profile-gen#testing)
+to run the generator's own suite. These tests are separate from the firmware
+host tests and are not required for firmware builds.
+
 ### ebus Library Source Linking
 
 The `ebus` library is vendored into `lib/ebus/` and is built as part of the PlatformIO and host test build. For development, you may want to modify the library source directly or link it from an external checkout.

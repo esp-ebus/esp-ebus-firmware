@@ -148,7 +148,8 @@ When adding a TypeSpec datatype mapping, keep the library and generator in
 sync: implement its enum, decode/encode behavior, and sentinel handling in the
 library with host tests; update the mapping tables here and the relevant
 `TYPE_MAP`, `DATATYPE_SIZE`, and `SUPPORTED_DATATYPES` entries in
-`tools/ebus-profile-gen/mapper.py`; add app data profiles when needed; then
+[`mapper.py`](https://github.com/esp-ebus/ebus-profile-gen/blob/main/mapper.py);
+add app data profiles when needed; then
 regenerate representative output and compare conversion-log warnings.
 
 ## App Data Profiles (`profiles/data_profiles.json`)
