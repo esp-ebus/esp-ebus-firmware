@@ -44,3 +44,7 @@ libraries scanning project source files.
 
 More information about PlatformIO Library Dependency Finder
 - https://docs.platformio.org/page/librarymanager/ldf.html
+
+For local eBUS library development, use a symlink at `lib/ebus` to a separate
+checkout or copy the library source tree there; see
+[`../CONTRIBUTING.md`](../CONTRIBUTING.md) for setup details.
