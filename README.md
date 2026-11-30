@@ -97,6 +97,10 @@ For local eBUS library development, `lib/ebus` may be a symlink to a separate
 checkout or a copied library source tree; see [`CONTRIBUTING.md`](CONTRIBUTING.md)
 for the build and dependency-pin details.
 
+For local eBUS library development, `lib/ebus` may be a symlink to a separate
+checkout or a copied library source tree; see [`CONTRIBUTING.md`](CONTRIBUTING.md)
+for the build and dependency-pin details.
+
 ---
 
 ## Smart Home Integration
