@@ -12,14 +12,6 @@
 
 #include <ebus.hpp>
 
-namespace app::priority {
-inline constexpr uint8_t internal = 5;  // highest
-inline constexpr uint8_t send = 4;      // manual send
-inline constexpr uint8_t schedule = 3;  // schedule commands
-inline constexpr uint8_t scan = 2;      // manual scan
-inline constexpr uint8_t fullscan = 1;  // manual full scan
-}  // namespace app::priority
-
 ebus::EbusConfig& getEbusConfig();
 ebus::Controller& getEbusController();
 

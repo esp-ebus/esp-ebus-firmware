@@ -8,10 +8,12 @@
 #include <mqtt_client.h>
 
 #include <atomic>
+#include <ebus/detail/json_writer.hpp>
+#include <ebus/device.hpp>
+#include <ebus/types.hpp>
 #include <functional>
 #include <mutex>
 #include <string>
-#include <tuple>
 #include <unordered_map>
 #include <vector>
 
@@ -19,9 +21,6 @@
 #include "app/ebus_accessor.hpp"
 #include "app/mqtt_payload.hpp"
 #include "config/app_config.hpp"
-#include "ebus/detail/json_writer.hpp"
-#include "ebus/device.hpp"
-#include "ebus/types.hpp"
 
 enum class OutgoingActionType : uint8_t {
   component,

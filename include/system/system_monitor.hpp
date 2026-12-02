@@ -9,11 +9,11 @@
 
 #include <atomic>
 #include <cstdint>
+#include <ebus/callbacks.hpp>
 #include <string>
 #include <string_view>
 
 #include "app/command.hpp"
-#include "ebus/callbacks.hpp"
 #include "system/detail/monitor_schedule.hpp"
 
 // Bus byte tap (every bus event to console for captures): off by default,

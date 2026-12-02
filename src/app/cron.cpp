@@ -13,6 +13,7 @@
 #include <cstring>
 #include <ctime>
 #include <ebus/detail/json_reader.hpp>
+#include <ebus/priority.hpp>
 #include <ebus/static_vector.hpp>
 #include <ebus/types.hpp>
 #include <string>
@@ -527,7 +528,7 @@ void Cron::tick() {
         logger.warn("Cron skipped: invalid write command format");
         continue;
       }
-      getEbusController().enqueue(app::priority::send, full_write);
+      getEbusController().enqueue(ebus::priority::send, full_write);
 
       char info_buf[160];
       snprintf(info_buf, sizeof(info_buf), "Cron write triggered: %s -> %s",
