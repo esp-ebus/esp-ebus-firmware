@@ -5,6 +5,7 @@
 
 #include <cstdio>
 #include <ebus/detail/json_reader.hpp>
+#include <ebus/priority.hpp>
 
 #include "app/command_manager.hpp"
 #include "app/ebus_accessor.hpp"
@@ -86,7 +87,7 @@ esp_err_t ValuesApi::handleValuesWrite(httpd_req_t* req) {
                                    "Invalid write command format");
       return ESP_OK;
     }
-    getEbusController().enqueue(app::priority::send, full_write);
+    getEbusController().enqueue(ebus::priority::send, full_write);
     command->setLast(0);
     HttpUtils::sendSuccessResponse(req, "write");
   } else {

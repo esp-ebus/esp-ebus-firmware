@@ -2,13 +2,13 @@
 #pragma once
 
 #if defined(EBUS_INTERNAL)
+#include <ebus/types.hpp>
 #include <functional>
 #include <string>
 
 #include "app/command.hpp"
 #include "app/ha_profile.hpp"
 #include "app/mqtt_payload.hpp"
-#include "ebus/types.hpp"
 
 // clang-format off
 namespace mqtt_ha_limits {

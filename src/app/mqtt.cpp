@@ -6,15 +6,16 @@
 #include <esp_timer.h>
 #include <freertos/task.h>
 
+#include <ebus/detail/json_reader.hpp>
+#include <ebus/detail/json_writer.hpp>
+#include <ebus/priority.hpp>
+#include <ebus/status.hpp>
 #include <functional>
 
 #include "app/app_limits.hpp"
 #include "app/command_manager.hpp"
 #include "app/ebus_accessor.hpp"
 #include "app/mqtt_ha.hpp"
-#include "ebus/detail/json_reader.hpp"
-#include "ebus/detail/json_writer.hpp"
-#include "ebus/status.hpp"
 #include "main.hpp"
 #include "network/wifi_network_manager.hpp"
 #include "system/device_status.hpp"
@@ -742,7 +743,7 @@ void Mqtt::handleWrite(std::string_view payload) {
         publishResponse("write", "Invalid write command format");
         return;
       }
-      getEbusController().enqueue(app::priority::send, full_write);
+      getEbusController().enqueue(ebus::priority::send, full_write);
       publishStream("response", 0, false,
                     [command, key_view](const ebus::JsonChunkVisitor& v) {
                       ebus::detail::JsonWriter writer(v);
@@ -817,7 +818,7 @@ void Mqtt::handleDirectWrite(std::string_view key, std::string_view val_view) {
       logger.warn("Invalid write command format");
       return;
     }
-    getEbusController().enqueue(app::priority::send, full_write);
+    getEbusController().enqueue(ebus::priority::send, full_write);
     command->setLast(0);
     char buf[128];
     snprintf(buf, sizeof(buf), "[MQTT] Scheduled write for '%.*s'",
