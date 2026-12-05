@@ -114,6 +114,45 @@ TEST_CASE("CommandsApi evaluates valid commands and rejects invalid ones",
   command_manager.wipeCommands();
 }
 
+TEST_CASE("CommandsApi rejects the retired write_type key and column",
+          "[commands_api]") {
+  command_manager.wipeCommands();
+  MqttHA mqtt_ha;
+  CommandsApi api(command_manager, mqtt_ha);
+
+  // Object form: the retired key is rejected on evaluate and insert.
+  httpd_req_t obj_req{};
+  obj_req.body =
+      R"({"commands":[{"key":"api01","name":"Old","read_cmd":"fe070009",)"
+      R"("write_cmd":"70502309000500","write_type":"weishaupt","interval":0,)"
+      R"("master":true,"fields":[{"name":"value","profile":"uint8",)"
+      R"("position":1,"ha_profile":""}]}]})";
+  obj_req.content_len = static_cast<int>(obj_req.body.size());
+  REQUIRE(CommandsApi::handleCommandsEvaluate(&obj_req) == ESP_OK);
+  REQUIRE(obj_req.status == "400 Bad Request");
+  REQUIRE(obj_req.final_body.find("write_type") != std::string::npos);
+
+  httpd_req_t obj_insert{};
+  obj_insert.body = obj_req.body;
+  obj_insert.content_len = obj_req.content_len;
+  REQUIRE(CommandsApi::handleCommandsInsert(&obj_insert) == ESP_OK);
+  REQUIRE(obj_insert.status == "400 Bad Request");
+  REQUIRE(command_manager.getCommandCount() == 0);
+
+  // Tabular form: the retired header column is rejected the same way.
+  httpd_req_t tab_req{};
+  tab_req.body =
+      R"({"commands":[["key","name","read_cmd","write_cmd","interval",)"
+      R"("master","fields","write_type"],["api01","Old","fe070009","",0,)"
+      R"(true,[{"name":"value","profile":"uint8","position":1,)"
+      R"("ha_profile":""}],"weishaupt"]}]})";
+  tab_req.content_len = static_cast<int>(tab_req.body.size());
+  REQUIRE(CommandsApi::handleCommandsEvaluate(&tab_req) == ESP_OK);
+  REQUIRE(tab_req.status == "400 Bad Request");
+  REQUIRE(tab_req.final_body.find("Unsupported column") != std::string::npos);
+  command_manager.wipeCommands();
+}
+
 TEST_CASE("CommandsApi removes selected commands", "[commands_api]") {
   command_manager.wipeCommands();
   MqttHA mqtt_ha;

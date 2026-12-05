@@ -101,8 +101,8 @@ void CommandManager::setCommandRemovedCallback(
 }
 
 void CommandManager::insertCommand(Command command) {
-  if (command.getWriteType() == command_types::WriteType::invalid) {
-    logger.error("CommandManager: rejected unsupported write_type");
+  if (command.getWriteEncoding() == command_types::Encoding::invalid) {
+    logger.error("CommandManager: rejected unsupported write_encoding");
     return;
   }
   std::lock_guard<std::recursive_mutex> lock(mutex_);
@@ -180,7 +180,22 @@ MatchingCommands CommandManager::findPassiveCommands(ebus::ByteView master) {
 int64_t CommandManager::loadCommands() {
   if (!ensureLittlefsMounted()) return -1;
   std::remove(commandsTempFilePath());
-  return loadCommandsFrom(commandsFilePath());
+  int64_t count = loadCommandsFrom(commandsFilePath());
+  // One-shot schema migration: a load that consumed pre-rename input
+  // (a write_type header column or key) rewrites the file once so
+  // subsequent boots read write_encoding directly.
+  if (count > 0 && legacy_rewrite_pending_) {
+    legacy_rewrite_pending_ = false;
+    if (saveCommands() < 0) {
+      logger.warn(
+          "CommandManager: rewriting legacy commands file failed; will retry "
+          "on next load");
+    } else {
+      logger.info(
+          "CommandManager: rewrote legacy commands file with write_encoding");
+    }
+  }
+  return count;
 }
 
 int64_t CommandManager::loadCommandsFrom(const char* path) {
@@ -233,9 +248,9 @@ int64_t CommandManager::saveCommands() const {
     // Header row for compressed format
     {
       auto header_array = writer.arrayScope();
-      static const char* header[] = {"key",       "name",      "read_cmd",
-                                     "write_cmd", "interval",  "master",
-                                     "fields",    "write_type"};
+      static const char* header[] = {"key",       "name",          "read_cmd",
+                                     "write_cmd", "interval",      "master",
+                                     "fields",    "write_encoding"};
       for (const char* h : header) writer.writeValue(h);
     }
 
@@ -279,7 +294,7 @@ int64_t CommandManager::saveCommands() const {
           }
         }
       }
-      writer.writeValue(c.getWriteTypeName());
+      writer.writeValue(c.getWriteEncodingName());
     }
   }
   writer.flush();
@@ -348,7 +363,7 @@ void CommandManager::fetchCommands(
       }
       writer.writeField("interval", c->getInterval());
       writer.writeField("master", c->getMaster());
-      writer.writeField("write_type", c->getWriteTypeName());
+      writer.writeField("write_encoding", c->getWriteEncodingName());
 
       auto arr = writer.arrayScope("fields");
       for (size_t j = 0; j < c->getFieldCount(); j++) {
@@ -677,6 +692,10 @@ void CommandManager::deserializeCommands(FILE* file) {
   bool eof = false;
   size_t loaded_count = 0;
   bool header_seen = false;
+  // Committed only on a complete parse (early error returns leave the
+  // member false so a truncated file is never rewritten from a partial load).
+  bool saw_legacy = false;
+  legacy_rewrite_pending_ = false;
 
   auto feed_file = [&]() -> bool {
     if (eof) return false;
@@ -740,6 +759,16 @@ void CommandManager::deserializeCommands(FILE* file) {
     if (token == ebus::detail::JsonReader::Token::array_start) {
       if (!header_seen) {
         header_seen = true;
+        // Legacy detection: the pre-rename schema carries write_type as
+        // the trailing column; the file is rewritten once after load.
+        row_reader.reset();
+        if (row_reader.next() == ebus::detail::JsonReader::Token::array_start) {
+          while (row_reader.next() == ebus::detail::JsonReader::Token::string) {
+            if (row_reader.value() == "write_type") {
+              saw_legacy = true;
+            }
+          }
+        }
         continue;
       }
       // Pre-extract key to drop any stale field overrides for that key
@@ -756,7 +785,10 @@ void CommandManager::deserializeCommands(FILE* file) {
       loaded_count++;
     } else if (token == ebus::detail::JsonReader::Token::object_start) {
       row_reader.reset();
-      std::string_view eval_error = Command::evaluate(row_reader);
+      bool used_legacy = false;
+      std::string_view eval_error =
+          Command::evaluate(row_reader, true, &used_legacy);
+      if (used_legacy) saw_legacy = true;
       if (eval_error.empty()) {
         // Pre-extract key to drop stale overrides before fromJson()
         // repopulates.
@@ -781,6 +813,8 @@ void CommandManager::deserializeCommands(FILE* file) {
       }
     }
   }
+
+  legacy_rewrite_pending_ = saw_legacy;
 
   char res_buf[64];
   snprintf(res_buf, sizeof(res_buf),
