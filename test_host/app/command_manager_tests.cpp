@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include <unistd.h>
+
 #include <catch2/catch_all.hpp>
 #include <cmath>
 #include <cstdio>
@@ -473,7 +475,7 @@ TEST_CASE("Weishaupt write opt-in survives storage and JSON export",
   "name": "WCM",
   "read_cmd": "75502203700500",
   "write_cmd": "70502309000500",
-  "write_type": "weishaupt",
+  "write_encoding": "weishaupt",
   "interval": 60,
   "master": false,
   "fields": [
@@ -491,11 +493,12 @@ TEST_CASE("Weishaupt write opt-in survives storage and JSON export",
   REQUIRE(command_manager.loadCommands() > 0);
   const auto* cmd = command_manager.findCommand("stored_wcm");
   REQUIRE(cmd != nullptr);
-  REQUIRE(cmd->getWriteType() == command_types::WriteType::weishaupt);
+  REQUIRE(cmd->getWriteEncoding() == command_types::Encoding::weishaupt);
   std::string exported;
   command_manager.fetchCommands(
       [&](std::string_view chunk) { exported += chunk; });
-  REQUIRE(exported.find("\"write_type\":\"weishaupt\"") != std::string::npos);
+  REQUIRE(exported.find("\"write_encoding\":\"weishaupt\"") !=
+          std::string::npos);
   command_manager.wipeCommands();
 }
 
@@ -507,4 +510,82 @@ TEST_CASE("Unsupported tabular write types are not registered",
   JsonReader reader(row);
   command_manager.insertCommand(Command::fromTabular(reader));
   REQUIRE(command_manager.getCommandCount() == 0);
+}
+
+TEST_CASE(
+    "CommandManager loadCommands rewrites tabular write_type header to "
+    "write_encoding",
+    "[CommandManager]") {
+  command_manager.wipeCommands();
+
+  char path[256];
+  std::snprintf(path, sizeof(path), "%s.%ld", EBUS_COMMANDS_FILE_PATH,
+                static_cast<long>(getpid()));
+
+  const char* tabular_legacy =
+      R"([["key","name","read_cmd","write_cmd","interval","master","fields","write_type"],)"
+      R"(["32","Writer","75502203700500","70502309000500",60,false,)"
+      R"([{"name":"value","profile":"uint16","position":1}],"simple"]])";
+  FILE* f = std::fopen(path, "wb");
+  REQUIRE(f != nullptr);
+  std::fwrite(tabular_legacy, 1, std::strlen(tabular_legacy), f);
+  std::fclose(f);
+
+  REQUIRE(command_manager.loadCommands() > 0);
+  REQUIRE(command_manager.getCommandCount() == 1);
+  const auto* cmd = command_manager.findCommand("32");
+  REQUIRE(cmd != nullptr);
+  REQUIRE(cmd->getWriteEncoding() == command_types::Encoding::simple);
+
+  // The rewritten file carries write_encoding instead of write_type.
+  std::string saved;
+  f = std::fopen(path, "rb");
+  REQUIRE(f != nullptr);
+  char chunk[256];
+  size_t n;
+  while ((n = std::fread(chunk, 1, sizeof(chunk), f)) > 0)
+    saved.append(chunk, n);
+  std::fclose(f);
+  REQUIRE(saved.find("\"write_encoding\"") != std::string::npos);
+  REQUIRE(saved.find("\"write_type\"") == std::string::npos);
+
+  command_manager.wipeCommands();
+}
+
+TEST_CASE("CommandManager loadCommands migrates stored write_type objects",
+          "[CommandManager]") {
+  command_manager.wipeCommands();
+
+  char path[256];
+  std::snprintf(path, sizeof(path), "%s.%ld", EBUS_COMMANDS_FILE_PATH,
+                static_cast<long>(getpid()));
+
+  const char* object_legacy =
+      R"([{"key":"legacy_wcm","name":"WCM","read_cmd":"75502203700500",)"
+      R"("write_cmd":"70502309000500","write_type":"weishaupt","interval":60,)"
+      R"("master":false,"fields":[{"name":"value","profile":"uint16",)"
+      R"("position":1}]}])";
+  FILE* f = std::fopen(path, "wb");
+  REQUIRE(f != nullptr);
+  std::fwrite(object_legacy, 1, std::strlen(object_legacy), f);
+  std::fclose(f);
+
+  REQUIRE(command_manager.loadCommands() > 0);
+  const auto* cmd = command_manager.findCommand("legacy_wcm");
+  REQUIRE(cmd != nullptr);
+  REQUIRE(cmd->getWriteEncoding() == command_types::Encoding::weishaupt);
+
+  // The stored file was rewritten in the new schema as well.
+  std::string saved;
+  f = std::fopen(path, "rb");
+  REQUIRE(f != nullptr);
+  char chunk[256];
+  size_t n;
+  while ((n = std::fread(chunk, 1, sizeof(chunk), f)) > 0)
+    saved.append(chunk, n);
+  std::fclose(f);
+  REQUIRE(saved.find("\"write_encoding\"") != std::string::npos);
+  REQUIRE(saved.find("\"write_type\"") == std::string::npos);
+
+  command_manager.wipeCommands();
 }

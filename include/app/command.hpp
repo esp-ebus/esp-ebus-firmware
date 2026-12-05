@@ -17,7 +17,7 @@
 
 namespace command_types {
 
-enum class WriteType : uint8_t { simple, weishaupt, invalid };
+enum class Encoding : uint8_t { simple, weishaupt, invalid };
 
 #ifndef COMMAND_MAX_FIELDS
 inline constexpr size_t max_fields = 4;
@@ -72,8 +72,8 @@ class Command {
   ebus::Sequence buildWriteSequence(const class CommandManager& manager,
                                     ebus::ByteView value) const;
 
-  command_types::WriteType getWriteType() const { return write_type_; }
-  const char* getWriteTypeName() const;
+  command_types::Encoding getWriteEncoding() const { return write_encoding_; }
+  const char* getWriteEncodingName() const;
 
   bool getActive() const;
   const uint16_t& getInterval() const;
@@ -124,7 +124,13 @@ class Command {
   static Command fromJson(ebus::detail::JsonReader& reader);
   static Command fromTabular(ebus::detail::JsonReader& reader);
 
-  static std::string_view evaluate(ebus::detail::JsonReader& reader);
+  // Validates a full command object. The strict form (default) rejects the
+  // retired write_type key; the loader passes allow_legacy so stored files
+  // in the pre-rename schema still parse, reporting used_legacy when the
+  // legacy key was consumed so the caller can rewrite the file once.
+  static std::string_view evaluate(ebus::detail::JsonReader& reader,
+                                   bool allow_legacy = false,
+                                   bool* used_legacy = nullptr);
 
  private:
   uint32_t session_id_ = 0;
@@ -139,7 +145,7 @@ class Command {
       0;  // 0 = none, 1-based index into CommandMmanager::write_cmds_
   uint16_t interval_ = 60;
   bool master_ = false;
-  command_types::WriteType write_type_ = command_types::WriteType::simple;
+  command_types::Encoding write_encoding_ = command_types::Encoding::simple;
 
   command_types::FieldVector fields_;
 };

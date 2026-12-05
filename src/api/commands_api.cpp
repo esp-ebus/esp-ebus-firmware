@@ -41,6 +41,20 @@ std::string_view evaluateCommands(ebus::detail::JsonReader& reader) {
     if (row_token == ebus::detail::JsonReader::Token::array_start) {
       if (!header_seen) {
         header_seen = true;
+        // The retired column is rejected like its object-form key (the
+        // persistence loader keeps accepting it for the one-shot
+        // migration; /upload goes through that loader).
+        row_reader.reset();
+        if (row_reader.next() == ebus::detail::JsonReader::Token::array_start) {
+          while (row_reader.next() == ebus::detail::JsonReader::Token::string) {
+            if (row_reader.value() == "write_type") {
+              eval_error =
+                  "Unsupported column 'write_type': use write_encoding";
+              break;
+            }
+          }
+        }
+        if (!eval_error.empty()) break;
         continue;
       }
     } else if (row_token == ebus::detail::JsonReader::Token::object_start) {

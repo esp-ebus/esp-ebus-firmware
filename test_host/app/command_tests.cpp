@@ -320,7 +320,7 @@ TEST_CASE("Weishaupt room writes reproduce captured 5023 telegrams",
         std::string(
             R"({"key":"room_test","name":"Room","read_cmd":"75502203700500","write_cmd":")") +
         ex.destination + "50230900" + ex.parameter +
-        R"(","write_type":"weishaupt","interval":60,"master":false,"fields":[{"name":"value","profile":"int16_celsius_div10","position":1,"min":5,"max":30}]})";
+        R"(","write_encoding":"weishaupt","interval":60,"master":false,"fields":[{"name":"value","profile":"int16_celsius_div10","position":1,"min":5,"max":30}]})";
     JsonReader reader(json);
     Command cmd = Command::fromJson(reader);
     auto value = cmd.getVectorFromValue(std::to_string(ex.value));
@@ -349,7 +349,7 @@ TEST_CASE("Standard writes preserve bytes even for a 5023 prefix",
         R"(","interval":60,"master":false,"fields":[{"name":"value","profile":"uint16","position":1}]})";
     JsonReader reader(json);
     Command cmd = Command::fromJson(reader);
-    REQUIRE(cmd.getWriteType() == command_types::WriteType::simple);
+    REQUIRE(cmd.getWriteEncoding() == command_types::Encoding::simple);
     const uint8_t value[] = {0xaa, 0x00};
     auto frame =
         cmd.buildWriteSequence(command_manager, ebus::ByteView(value, 2));
@@ -365,7 +365,7 @@ TEST_CASE("Malformed opted-in writes are rejected", "[Command]") {
   "name": "Bad",
   "read_cmd": "085003019e",
   "write_cmd": "70502308ab0500",
-  "write_type": "weishaupt",
+  "write_encoding": "weishaupt",
   "fields": [
     {
       "name": "value",
@@ -391,9 +391,9 @@ TEST_CASE("Malformed opted-in writes are rejected", "[Command]") {
 
 TEST_CASE("Write types reject unknown names and non-strings", "[Command]") {
   const char* settings[] = {
-      R"("write_type":"other")", R"("write_type":true)",
-      R"("write_type":false)",   R"("write_type":null)",
-      R"("write_type":1)",       R"("write_type":"default")"};
+      R"("write_encoding":"other")", R"("write_encoding":true)",
+      R"("write_encoding":false)",   R"("write_encoding":null)",
+      R"("write_encoding":1)",       R"("write_encoding":"default")"};
   for (auto setting : settings) {
     const std::string json =
         std::string(
@@ -410,13 +410,51 @@ TEST_CASE("Write types reject unknown names and non-strings", "[Command]") {
   }
 }
 
+TEST_CASE("Command evaluate rejects write_type unless legacy is allowed",
+          "[Command]") {
+  const std::string json =
+      R"({"key":"01","name":"T","read_cmd":"085003019e",)"
+      R"("write_cmd":"70502309000500","interval":0,"master":false,)"
+      R"("write_type":"weishaupt","fields":[{"name":"value",)"
+      R"("profile":"uint16","position":1}]})";
+  // The strict form (used by the API) flags the retired key.
+  JsonReader strict_reader(json);
+  std::string_view strict_error = Command::evaluate(strict_reader);
+  REQUIRE_FALSE(strict_error.empty());
+  REQUIRE(strict_error.find("write_type") != std::string_view::npos);
+  // The persistence loader opts in and reports the legacy key so the
+  // stored file can be rewritten once.
+  JsonReader legacy_reader(json);
+  bool used_legacy = false;
+  std::string_view error = Command::evaluate(legacy_reader, true, &used_legacy);
+  REQUIRE(error.empty());
+  REQUIRE(used_legacy);
+  // fromJson keeps parsing the legacy key for stored files.
+  JsonReader direct_reader(json);
+  Command cmd = Command::fromJson(direct_reader);
+  REQUIRE(cmd.getWriteEncoding() == command_types::Encoding::weishaupt);
+  // write_encoding itself stays accepted by both forms.
+  const std::string renamed =
+      R"({"key":"01","name":"T","read_cmd":"085003019e",)"
+      R"("write_cmd":"70502309000500","interval":0,"master":false,)"
+      R"("write_encoding":"weishaupt","fields":[{"name":"value",)"
+      R"("profile":"uint16","position":1}]})";
+  JsonReader renamed_reader(renamed);
+  REQUIRE(Command::evaluate(renamed_reader).empty());
+  bool renamed_legacy = false;
+  JsonReader renamed_legacy_reader(renamed);
+  REQUIRE(
+      Command::evaluate(renamed_legacy_reader, false, &renamed_legacy).empty());
+  REQUIRE_FALSE(renamed_legacy);
+}
+
 TEST_CASE("Explicit simple writes preserve the existing bytes", "[Command]") {
   const std::string json = R"({
   "key": "simple_type",
   "name": "Simple",
   "read_cmd": "085003019e",
   "write_cmd": "70502309ab0500",
-  "write_type": "simple",
+  "write_encoding": "simple",
   "fields": [
     {
       "name": "value",
@@ -429,7 +467,7 @@ TEST_CASE("Explicit simple writes preserve the existing bytes", "[Command]") {
   REQUIRE(Command::evaluate(validation).empty());
   JsonReader reader(json);
   Command cmd = Command::fromJson(reader);
-  REQUIRE(cmd.getWriteType() == command_types::WriteType::simple);
+  REQUIRE(cmd.getWriteEncoding() == command_types::Encoding::simple);
   const uint8_t value[] = {0xaa, 0};
   auto expected = ebus::makeSequence(cmd.getWriteCmd(command_manager));
   expected.append(ebus::makeSequence(ebus::ByteView(value, 2)));
@@ -447,7 +485,7 @@ TEST_CASE("Tabular write types reject boolean and unknown values",
         type + "]";
     JsonReader reader(row);
     Command cmd = Command::fromTabular(reader);
-    REQUIRE(cmd.getWriteType() == command_types::WriteType::invalid);
+    REQUIRE(cmd.getWriteEncoding() == command_types::Encoding::invalid);
     const uint8_t value[] = {0xd2, 0};
     REQUIRE(cmd.buildWriteSequence(command_manager, ebus::ByteView(value, 2))
                 .empty());
