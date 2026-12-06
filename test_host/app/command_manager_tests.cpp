@@ -603,6 +603,44 @@ TEST_CASE("CommandManager loadCommands migrates stored write_type objects",
   command_manager.wipeCommands();
 }
 
+TEST_CASE(
+    "CommandManager does not rewrite a legacy file with a rejected record",
+    "[CommandManager]") {
+  command_manager.wipeCommands();
+
+  char path[256];
+  std::snprintf(path, sizeof(path), "%s.%ld", EBUS_COMMANDS_FILE_PATH,
+                static_cast<long>(getpid()));
+
+  // Legacy schema (write_type), one valid object row and one row with an
+  // unsupported write encoding: the rejected record must survive in the
+  // file, so the load may not trigger the one-shot rewrite.
+  static const char* mixed_legacy =
+      R"([{"key":"good","name":"Good","read_cmd":"fe070009","write_cmd":"",)"
+      R"("interval":0,"master":false,"fields":[{"name":"value",)"
+      R"("profile":"uint8","position":1}],"write_type":"simple"},)"
+      R"({"key":"bad","name":"Bad","read_cmd":"fe070009","write_cmd":"",)"
+      R"("interval":0,"master":false,"fields":[{"name":"value",)"
+      R"("profile":"uint8","position":1}],"write_type":"unsupported"}])";
+  FILE* f = std::fopen(path, "wb");
+  REQUIRE(f != nullptr);
+  std::fwrite(mixed_legacy, 1, std::strlen(mixed_legacy), f);
+  std::fclose(f);
+
+  // The valid row loads, the rejected one is skipped in memory only.
+  REQUIRE(command_manager.loadCommands() > 0);
+  REQUIRE(command_manager.getCommandCount() == 1);
+  REQUIRE(command_manager.findCommand("good") != nullptr);
+  REQUIRE(command_manager.findCommand("bad") == nullptr);
+
+  // The stored file is untouched: both records and the legacy schema.
+  const std::string stored = readWholeFile(path);
+  REQUIRE(stored == mixed_legacy);
+  REQUIRE(stored.find("\"write_type\"") != std::string::npos);
+
+  command_manager.wipeCommands();
+}
+
 TEST_CASE("CommandManager saveCommands stages the output and leaves no debris",
           "[CommandManager]") {
   command_manager.wipeCommands();

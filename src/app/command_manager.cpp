@@ -100,10 +100,10 @@ void CommandManager::setCommandRemovedCallback(
   command_removed_callback_ = std::move(callback);
 }
 
-void CommandManager::insertCommand(Command command) {
+bool CommandManager::insertCommand(Command command) {
   if (command.getWriteEncoding() == command_types::Encoding::invalid) {
     logger.error("CommandManager: rejected unsupported write_encoding");
-    return;
+    return false;
   }
   std::lock_guard<std::recursive_mutex> lock(mutex_);
   for (size_t i = 0; i < commands_.size(); i++) {
@@ -113,12 +113,15 @@ void CommandManager::insertCommand(Command command) {
       commands_[i] = std::move(command);
       commands_[i].setPollId(old_poll_id);
       if (command_changed_callback_) command_changed_callback_(&commands_[i]);
-      return;
+      return true;
     }
   }
   if (commands_.push_back(std::move(command))) {
     if (command_changed_callback_) command_changed_callback_(&commands_.back());
+    return true;
   }
+  // Capacity exhausted: the caller must not treat the row as stored.
+  return false;
 }
 
 void CommandManager::removeCommand(std::string_view key) {
@@ -717,6 +720,11 @@ void CommandManager::deserializeCommands(FILE* file) {
   // Committed only on a complete parse (early error returns leave the
   // member false so a truncated file is never rewritten from a partial load).
   bool saw_legacy = false;
+  // The rewrite persists whatever is in memory, so it may only run when the
+  // file was fully understood and every record was accepted; otherwise a
+  // rejected row would be dropped from storage for good.
+  bool rows_seen = false;
+  bool rows_clean = true;
   legacy_rewrite_pending_ = false;
 
   auto feed_file = [&]() -> bool {
@@ -803,9 +811,14 @@ void CommandManager::deserializeCommands(FILE* file) {
         }
       }
       row_reader.reset();
-      insertCommand(Command::fromTabular(row_reader));
-      loaded_count++;
+      rows_seen = true;
+      if (insertCommand(Command::fromTabular(row_reader))) {
+        loaded_count++;
+      } else {
+        rows_clean = false;
+      }
     } else if (token == ebus::detail::JsonReader::Token::object_start) {
+      rows_seen = true;
       row_reader.reset();
       bool used_legacy = false;
       std::string_view eval_error =
@@ -824,19 +837,31 @@ void CommandManager::deserializeCommands(FILE* file) {
           }
         }
         row_reader.reset();
-        insertCommand(Command::fromJson(row_reader));
-        loaded_count++;
+        if (insertCommand(Command::fromJson(row_reader))) {
+          loaded_count++;
+        } else {
+          rows_clean = false;
+        }
       } else {
+        rows_clean = false;
         char err_buf[128];
         snprintf(err_buf, sizeof(err_buf),
                  "CommandManager: Command validation failed: %.*s",
                  static_cast<int>(eval_error.length()), eval_error.data());
         logger.error(err_buf);
       }
+    } else if (token == ebus::detail::JsonReader::Token::array_end) {
+      // Terminator of the root array, not an element: rawValue() hands it
+      // over as "]" after the last row.
+      break;
+    } else {
+      // Neither a tabular row nor an object: not understood, so the file
+      // must never be rewritten from it either.
+      rows_clean = false;
     }
   }
 
-  legacy_rewrite_pending_ = saw_legacy;
+  legacy_rewrite_pending_ = saw_legacy && rows_seen && rows_clean;
 
   char res_buf[64];
   snprintf(res_buf, sizeof(res_buf),

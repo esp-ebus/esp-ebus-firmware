@@ -36,7 +36,7 @@ class CommandManager {
   void setCommandChangedCallback(CommandChangedCallback callback);
   void setCommandRemovedCallback(CommandChangedCallback callback);
 
-  void insertCommand(Command command);
+  bool insertCommand(Command command);
   void removeCommand(std::string_view key);
   void removeAll();
 
