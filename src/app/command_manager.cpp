@@ -231,16 +231,26 @@ int64_t CommandManager::saveCommands() const {
   bool commands_empty = commands_.empty();
   if (commands_empty) return 0;
 
-  FILE* file = std::fopen(commandsFilePath(), "wb");
+  // Stage the output under the temp name and rename it over the final
+  // path only after every byte is verified: opening the final path with
+  // "wb" would truncate the only copy before the first write, and a short
+  // write (full filesystem) would otherwise go unnoticed. The rename must
+  // happen after fclose() - the littlefs VFS refuses to rename an open
+  // source or destination (EBUSY).
+  const char* tmp_path = commandsTempFilePath();
+  FILE* file = std::fopen(tmp_path, "wb");
   if (file == nullptr) return -1;
 
   char file_buf[512];
   std::setvbuf(file, file_buf, _IOFBF, sizeof(file_buf));
 
+  size_t bytes_expected = 0;
   size_t bytes_written = 0;
-  ebus::detail::JsonWriter writer([file, &bytes_written](std::string_view s) {
-    bytes_written += std::fwrite(s.data(), 1, s.size(), file);
-  });
+  ebus::detail::JsonWriter writer(
+      [file, &bytes_expected, &bytes_written](std::string_view s) {
+        bytes_expected += s.size();
+        bytes_written += std::fwrite(s.data(), 1, s.size(), file);
+      });
 
   {
     auto root_array = writer.arrayScope();
@@ -298,7 +308,19 @@ int64_t CommandManager::saveCommands() const {
     }
   }
   writer.flush();
-  std::fclose(file);
+  // ferror() must be read before fclose(); fclose() itself flushes and can
+  // still report the failure.
+  const bool write_ok =
+      bytes_expected == bytes_written && std::ferror(file) == 0;
+  const bool close_ok = std::fclose(file) == 0;
+  if (!write_ok || !close_ok) {
+    std::remove(tmp_path);
+    return -1;
+  }
+  if (std::rename(tmp_path, commandsFilePath()) != 0) {
+    std::remove(tmp_path);
+    return -1;
+  }
 
   return static_cast<int64_t>(bytes_written);
 }

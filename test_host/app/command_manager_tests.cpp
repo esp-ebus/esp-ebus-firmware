@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <catch2/catch_all.hpp>
@@ -48,6 +49,18 @@ Command makeCommandMultiField(const std::string& key, const std::string& name,
       field2_ha + R"("}]})";
   JsonReader reader(json);
   return Command::fromJson(reader);
+}
+
+// Whole file contents, empty when unreadable (asserted by the callers).
+std::string readWholeFile(const char* path) {
+  std::string out;
+  FILE* f = std::fopen(path, "rb");
+  if (f == nullptr) return out;
+  char chunk[256];
+  size_t n;
+  while ((n = std::fread(chunk, 1, sizeof(chunk), f)) > 0) out.append(chunk, n);
+  std::fclose(f);
+  return out;
 }
 
 TEST_CASE("CommandManager insert and find by key", "[CommandManager]") {
@@ -586,6 +599,73 @@ TEST_CASE("CommandManager loadCommands migrates stored write_type objects",
   std::fclose(f);
   REQUIRE(saved.find("\"write_encoding\"") != std::string::npos);
   REQUIRE(saved.find("\"write_type\"") == std::string::npos);
+
+  command_manager.wipeCommands();
+}
+
+TEST_CASE("CommandManager saveCommands stages the output and leaves no debris",
+          "[CommandManager]") {
+  command_manager.wipeCommands();
+  command_manager.insertCommand(
+      makeCommand("s1", "Staged", true, false, 1, "uint8", "fe070009"));
+
+  char path[256];
+  char tmp_path[256];
+  std::snprintf(path, sizeof(path), "%s.%ld", EBUS_COMMANDS_FILE_PATH,
+                static_cast<long>(getpid()));
+  std::snprintf(tmp_path, sizeof(tmp_path), "%s.%ld",
+                EBUS_COMMANDS_TMP_FILE_PATH, static_cast<long>(getpid()));
+  std::remove(tmp_path);
+
+  REQUIRE(command_manager.saveCommands() > 0);
+
+  // The staged file was renamed over the final path: fresh content, no
+  // temp file left behind.
+  struct stat file_stat{};
+  REQUIRE(stat(tmp_path, &file_stat) != 0);
+  REQUIRE(stat(path, &file_stat) == 0);
+  const std::string stored = readWholeFile(path);
+  REQUIRE(stored.find("\"s1\"") != std::string::npos);
+  REQUIRE(stored.find("\"write_encoding\"") != std::string::npos);
+
+  command_manager.wipeCommands();
+}
+
+TEST_CASE("CommandManager saveCommands failure leaves the stored file intact",
+          "[CommandManager]") {
+  command_manager.wipeCommands();
+  command_manager.insertCommand(
+      makeCommand("keep", "Keeper", true, false, 1, "uint8", "fe070009"));
+
+  char path[256];
+  char tmp_path[256];
+  std::snprintf(path, sizeof(path), "%s.%ld", EBUS_COMMANDS_FILE_PATH,
+                static_cast<long>(getpid()));
+  std::snprintf(tmp_path, sizeof(tmp_path), "%s.%ld",
+                EBUS_COMMANDS_TMP_FILE_PATH, static_cast<long>(getpid()));
+  std::remove(tmp_path);
+
+  REQUIRE(command_manager.saveCommands() > 0);
+  const std::string original = readWholeFile(path);
+  REQUIRE_FALSE(original.empty());
+
+  // Block the staging name: fopen(tmp, "wb") fails, so the save can
+  // neither touch nor replace the stored file. Cleanup runs before the
+  // assertions so a failure cannot leak the directory into later tests.
+  const bool blocked = ::mkdir(tmp_path, 0700) == 0;
+  command_manager.insertCommand(
+      makeCommand("new", "Newcomer", true, false, 1, "uint8", "fe07000a"));
+  const int64_t result = command_manager.saveCommands();
+  const std::string after = readWholeFile(path);
+  if (blocked) ::rmdir(tmp_path);
+
+  REQUIRE(blocked);
+  REQUIRE(result < 0);
+  REQUIRE(after == original);
+  // Only the in-memory set changed; the stored file kept its record.
+  REQUIRE(command_manager.getCommandCount() == 2);
+  REQUIRE(after.find("\"keep\"") != std::string::npos);
+  REQUIRE(after.find("\"new\"") == std::string::npos);
 
   command_manager.wipeCommands();
 }
