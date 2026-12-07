@@ -100,10 +100,10 @@ void CommandManager::setCommandRemovedCallback(
   command_removed_callback_ = std::move(callback);
 }
 
-void CommandManager::insertCommand(Command command) {
-  if (command.getWriteType() == command_types::WriteType::invalid) {
-    logger.error("CommandManager: rejected unsupported write_type");
-    return;
+bool CommandManager::insertCommand(Command command) {
+  if (command.getWriteEncoding() == command_types::Encoding::invalid) {
+    logger.error("CommandManager: rejected unsupported write_encoding");
+    return false;
   }
   std::lock_guard<std::recursive_mutex> lock(mutex_);
   for (size_t i = 0; i < commands_.size(); i++) {
@@ -113,12 +113,15 @@ void CommandManager::insertCommand(Command command) {
       commands_[i] = std::move(command);
       commands_[i].setPollId(old_poll_id);
       if (command_changed_callback_) command_changed_callback_(&commands_[i]);
-      return;
+      return true;
     }
   }
   if (commands_.push_back(std::move(command))) {
     if (command_changed_callback_) command_changed_callback_(&commands_.back());
+    return true;
   }
+  // Capacity exhausted: the caller must not treat the row as stored.
+  return false;
 }
 
 void CommandManager::removeCommand(std::string_view key) {
@@ -180,7 +183,22 @@ MatchingCommands CommandManager::findPassiveCommands(ebus::ByteView master) {
 int64_t CommandManager::loadCommands() {
   if (!ensureLittlefsMounted()) return -1;
   std::remove(commandsTempFilePath());
-  return loadCommandsFrom(commandsFilePath());
+  int64_t count = loadCommandsFrom(commandsFilePath());
+  // One-shot schema migration: a load that consumed pre-rename input
+  // (a write_type header column or key) rewrites the file once so
+  // subsequent boots read write_encoding directly.
+  if (count > 0 && legacy_rewrite_pending_) {
+    legacy_rewrite_pending_ = false;
+    if (saveCommands() < 0) {
+      logger.warn(
+          "CommandManager: rewriting legacy commands file failed; will retry "
+          "on next load");
+    } else {
+      logger.info(
+          "CommandManager: rewrote legacy commands file with write_encoding");
+    }
+  }
+  return count;
 }
 
 int64_t CommandManager::loadCommandsFrom(const char* path) {
@@ -216,16 +234,26 @@ int64_t CommandManager::saveCommands() const {
   bool commands_empty = commands_.empty();
   if (commands_empty) return 0;
 
-  FILE* file = std::fopen(commandsFilePath(), "wb");
+  // Stage the output under the temp name and rename it over the final
+  // path only after every byte is verified: opening the final path with
+  // "wb" would truncate the only copy before the first write, and a short
+  // write (full filesystem) would otherwise go unnoticed. The rename must
+  // happen after fclose() - the littlefs VFS refuses to rename an open
+  // source or destination (EBUSY).
+  const char* tmp_path = commandsTempFilePath();
+  FILE* file = std::fopen(tmp_path, "wb");
   if (file == nullptr) return -1;
 
   char file_buf[512];
   std::setvbuf(file, file_buf, _IOFBF, sizeof(file_buf));
 
+  size_t bytes_expected = 0;
   size_t bytes_written = 0;
-  ebus::detail::JsonWriter writer([file, &bytes_written](std::string_view s) {
-    bytes_written += std::fwrite(s.data(), 1, s.size(), file);
-  });
+  ebus::detail::JsonWriter writer(
+      [file, &bytes_expected, &bytes_written](std::string_view s) {
+        bytes_expected += s.size();
+        bytes_written += std::fwrite(s.data(), 1, s.size(), file);
+      });
 
   {
     auto root_array = writer.arrayScope();
@@ -233,9 +261,9 @@ int64_t CommandManager::saveCommands() const {
     // Header row for compressed format
     {
       auto header_array = writer.arrayScope();
-      static const char* header[] = {"key",       "name",      "read_cmd",
-                                     "write_cmd", "interval",  "master",
-                                     "fields",    "write_type"};
+      static const char* header[] = {"key",       "name",          "read_cmd",
+                                     "write_cmd", "interval",      "master",
+                                     "fields",    "write_encoding"};
       for (const char* h : header) writer.writeValue(h);
     }
 
@@ -279,11 +307,23 @@ int64_t CommandManager::saveCommands() const {
           }
         }
       }
-      writer.writeValue(c.getWriteTypeName());
+      writer.writeValue(c.getWriteEncodingName());
     }
   }
   writer.flush();
-  std::fclose(file);
+  // ferror() must be read before fclose(); fclose() itself flushes and can
+  // still report the failure.
+  const bool write_ok =
+      bytes_expected == bytes_written && std::ferror(file) == 0;
+  const bool close_ok = std::fclose(file) == 0;
+  if (!write_ok || !close_ok) {
+    std::remove(tmp_path);
+    return -1;
+  }
+  if (std::rename(tmp_path, commandsFilePath()) != 0) {
+    std::remove(tmp_path);
+    return -1;
+  }
 
   return static_cast<int64_t>(bytes_written);
 }
@@ -348,7 +388,7 @@ void CommandManager::fetchCommands(
       }
       writer.writeField("interval", c->getInterval());
       writer.writeField("master", c->getMaster());
-      writer.writeField("write_type", c->getWriteTypeName());
+      writer.writeField("write_encoding", c->getWriteEncodingName());
 
       auto arr = writer.arrayScope("fields");
       for (size_t j = 0; j < c->getFieldCount(); j++) {
@@ -677,6 +717,15 @@ void CommandManager::deserializeCommands(FILE* file) {
   bool eof = false;
   size_t loaded_count = 0;
   bool header_seen = false;
+  // Committed only on a complete parse (early error returns leave the
+  // member false so a truncated file is never rewritten from a partial load).
+  bool saw_legacy = false;
+  // The rewrite persists whatever is in memory, so it may only run when the
+  // file was fully understood and every record was accepted; otherwise a
+  // rejected row would be dropped from storage for good.
+  bool rows_seen = false;
+  bool rows_clean = true;
+  legacy_rewrite_pending_ = false;
 
   auto feed_file = [&]() -> bool {
     if (eof) return false;
@@ -740,6 +789,16 @@ void CommandManager::deserializeCommands(FILE* file) {
     if (token == ebus::detail::JsonReader::Token::array_start) {
       if (!header_seen) {
         header_seen = true;
+        // Legacy detection: the pre-rename schema carries write_type as
+        // the trailing column; the file is rewritten once after load.
+        row_reader.reset();
+        if (row_reader.next() == ebus::detail::JsonReader::Token::array_start) {
+          while (row_reader.next() == ebus::detail::JsonReader::Token::string) {
+            if (row_reader.value() == "write_type") {
+              saw_legacy = true;
+            }
+          }
+        }
         continue;
       }
       // Pre-extract key to drop any stale field overrides for that key
@@ -752,11 +811,19 @@ void CommandManager::deserializeCommands(FILE* file) {
         }
       }
       row_reader.reset();
-      insertCommand(Command::fromTabular(row_reader));
-      loaded_count++;
+      rows_seen = true;
+      if (insertCommand(Command::fromTabular(row_reader))) {
+        loaded_count++;
+      } else {
+        rows_clean = false;
+      }
     } else if (token == ebus::detail::JsonReader::Token::object_start) {
+      rows_seen = true;
       row_reader.reset();
-      std::string_view eval_error = Command::evaluate(row_reader);
+      bool used_legacy = false;
+      std::string_view eval_error =
+          Command::evaluate(row_reader, true, &used_legacy);
+      if (used_legacy) saw_legacy = true;
       if (eval_error.empty()) {
         // Pre-extract key to drop stale overrides before fromJson()
         // repopulates.
@@ -770,17 +837,31 @@ void CommandManager::deserializeCommands(FILE* file) {
           }
         }
         row_reader.reset();
-        insertCommand(Command::fromJson(row_reader));
-        loaded_count++;
+        if (insertCommand(Command::fromJson(row_reader))) {
+          loaded_count++;
+        } else {
+          rows_clean = false;
+        }
       } else {
+        rows_clean = false;
         char err_buf[128];
         snprintf(err_buf, sizeof(err_buf),
                  "CommandManager: Command validation failed: %.*s",
                  static_cast<int>(eval_error.length()), eval_error.data());
         logger.error(err_buf);
       }
+    } else if (token == ebus::detail::JsonReader::Token::array_end) {
+      // Terminator of the root array, not an element: rawValue() hands it
+      // over as "]" after the last row.
+      break;
+    } else {
+      // Neither a tabular row nor an object: not understood, so the file
+      // must never be rewritten from it either.
+      rows_clean = false;
     }
   }
+
+  legacy_rewrite_pending_ = saw_legacy && rows_seen && rows_clean;
 
   char res_buf[64];
   snprintf(res_buf, sizeof(res_buf),

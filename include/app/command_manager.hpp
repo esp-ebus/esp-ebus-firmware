@@ -36,7 +36,7 @@ class CommandManager {
   void setCommandChangedCallback(CommandChangedCallback callback);
   void setCommandRemovedCallback(CommandChangedCallback callback);
 
-  void insertCommand(Command command);
+  bool insertCommand(Command command);
   void removeCommand(std::string_view key);
   void removeAll();
 
@@ -112,6 +112,11 @@ class CommandManager {
 
   CommandChangedCallback command_changed_callback_ = nullptr;
   CommandChangedCallback command_removed_callback_ = nullptr;
+
+  // Set when a load consumed pre-rename input (a write_type header column
+  // or key); the boot/load path rewrites the file once so subsequent loads
+  // see only write_encoding.
+  bool legacy_rewrite_pending_ = false;
 
   void deserializeCommands(FILE* file);
 };

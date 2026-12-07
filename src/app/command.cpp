@@ -19,10 +19,10 @@
 #include "system/logger.hpp"
 
 namespace {
-command_types::WriteType parseWriteType(std::string_view name) {
-  if (name == "simple") return command_types::WriteType::simple;
-  if (name == "weishaupt") return command_types::WriteType::weishaupt;
-  return command_types::WriteType::invalid;
+command_types::Encoding parseWriteEncoding(std::string_view name) {
+  if (name == "simple") return command_types::Encoding::simple;
+  if (name == "weishaupt") return command_types::Encoding::weishaupt;
+  return command_types::Encoding::invalid;
 }
 
 // Weishaupt's inner checksum shifts incoming bits into the low bit.
@@ -41,11 +41,11 @@ uint8_t weishauptChecksum(ebus::ByteView payload) {
 }
 }  // namespace
 
-const char* Command::getWriteTypeName() const {
-  switch (write_type_) {
-    case command_types::WriteType::simple:
+const char* Command::getWriteEncodingName() const {
+  switch (write_encoding_) {
+    case command_types::Encoding::simple:
       return "simple";
-    case command_types::WriteType::weishaupt:
+    case command_types::Encoding::weishaupt:
       return "weishaupt";
     default:
       return "invalid";
@@ -57,11 +57,11 @@ ebus::Sequence Command::buildWriteSequence(const CommandManager& manager,
   auto prefix = getWriteCmd(manager);
   if (prefix.empty() || value.empty()) return {};
 
-  if (write_type_ == command_types::WriteType::simple) {
+  if (write_encoding_ == command_types::Encoding::simple) {
     auto result = ebus::makeSequence(prefix);
     result.append(ebus::makeSequence(value));
     return result;
-  } else if (write_type_ == command_types::WriteType::weishaupt) {
+  } else if (write_encoding_ == command_types::Encoding::weishaupt) {
     // Prefix: destination, PB, SB, NN, checksum placeholder, parameter ID.
     constexpr size_t prefix_size = 7;
     constexpr size_t value_size = 2;
@@ -568,10 +568,10 @@ Command Command::fromJson(ebus::detail::JsonReader& reader) {
       PollSequence write_cmd;
       write_cmd.assign(ebus::ByteView(hex_buf, hex_len));
       command.setWriteCmd(std::move(write_cmd), command_manager);
-    } else if (key == "write_type")
-      command.write_type_ = token == ebus::detail::JsonReader::Token::string
-                                ? parseWriteType(r.value())
-                                : command_types::WriteType::invalid;
+    } else if (key == "write_encoding" || key == "write_type")
+      command.write_encoding_ = token == ebus::detail::JsonReader::Token::string
+                                    ? parseWriteEncoding(r.value())
+                                    : command_types::Encoding::invalid;
     else if (key == "interval")
       command.interval_ = r.asNum<uint16_t>();
     else if (key == "master")
@@ -756,9 +756,11 @@ Command Command::fromTabular(ebus::detail::JsonReader& reader) {
         }
       } break;
       case 7:
-        command.write_type_ = token == ebus::detail::JsonReader::Token::string
-                                  ? parseWriteType(reader.value())
-                                  : command_types::WriteType::invalid;
+        // Trailing write_encoding column: schema's last column, after fields.
+        command.write_encoding_ =
+            token == ebus::detail::JsonReader::Token::string
+                ? parseWriteEncoding(reader.value())
+                : command_types::Encoding::invalid;
         break;
       default:
         reader.skipComposite(token);
@@ -777,7 +779,8 @@ Command Command::fromTabular(ebus::detail::JsonReader& reader) {
 // Static buffer for error messages - avoids heap allocation
 static char command_eval_error_buf[512] = {};
 
-std::string_view Command::evaluate(ebus::detail::JsonReader& reader) {
+std::string_view Command::evaluate(ebus::detail::JsonReader& reader,
+                                   bool allow_legacy, bool* used_legacy) {
   if (reader.next() != ebus::detail::JsonReader::Token::object_start) {
     snprintf(command_eval_error_buf, sizeof(command_eval_error_buf),
              "Record root is not a JSON object");
@@ -829,10 +832,22 @@ std::string_view Command::evaluate(ebus::detail::JsonReader& reader) {
                  key.data());
         error = command_eval_error_buf;
       }
-    } else if (key == "write_type") {
+    } else if (key == "write_encoding") {
       if (token != ebus::detail::JsonReader::Token::string ||
-          parseWriteType(r.value()) == command_types::WriteType::invalid) {
-        error = "unknown write_type";
+          parseWriteEncoding(r.value()) == command_types::Encoding::invalid) {
+        error = "unknown write_encoding";
+      }
+    } else if (key == "write_type") {
+      if (!allow_legacy) {
+        snprintf(command_eval_error_buf, sizeof(command_eval_error_buf),
+                 "Unsupported key 'write_type': use write_encoding");
+        error = command_eval_error_buf;
+      } else {
+        if (used_legacy) *used_legacy = true;
+        if (token != ebus::detail::JsonReader::Token::string ||
+            parseWriteEncoding(r.value()) == command_types::Encoding::invalid) {
+          error = "unknown write_encoding";
+        }
       }
     } else if (key == "interval") {
       if (token != ebus::detail::JsonReader::Token::number) {

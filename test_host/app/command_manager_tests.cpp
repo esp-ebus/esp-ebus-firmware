@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include <sys/stat.h>
+#include <unistd.h>
+
 #include <catch2/catch_all.hpp>
 #include <cmath>
 #include <cstdio>
@@ -46,6 +49,18 @@ Command makeCommandMultiField(const std::string& key, const std::string& name,
       field2_ha + R"("}]})";
   JsonReader reader(json);
   return Command::fromJson(reader);
+}
+
+// Whole file contents, empty when unreadable (asserted by the callers).
+std::string readWholeFile(const char* path) {
+  std::string out;
+  FILE* f = std::fopen(path, "rb");
+  if (f == nullptr) return out;
+  char chunk[256];
+  size_t n;
+  while ((n = std::fread(chunk, 1, sizeof(chunk), f)) > 0) out.append(chunk, n);
+  std::fclose(f);
+  return out;
 }
 
 TEST_CASE("CommandManager insert and find by key", "[CommandManager]") {
@@ -473,7 +488,7 @@ TEST_CASE("Weishaupt write opt-in survives storage and JSON export",
   "name": "WCM",
   "read_cmd": "75502203700500",
   "write_cmd": "70502309000500",
-  "write_type": "weishaupt",
+  "write_encoding": "weishaupt",
   "interval": 60,
   "master": false,
   "fields": [
@@ -491,11 +506,12 @@ TEST_CASE("Weishaupt write opt-in survives storage and JSON export",
   REQUIRE(command_manager.loadCommands() > 0);
   const auto* cmd = command_manager.findCommand("stored_wcm");
   REQUIRE(cmd != nullptr);
-  REQUIRE(cmd->getWriteType() == command_types::WriteType::weishaupt);
+  REQUIRE(cmd->getWriteEncoding() == command_types::Encoding::weishaupt);
   std::string exported;
   command_manager.fetchCommands(
       [&](std::string_view chunk) { exported += chunk; });
-  REQUIRE(exported.find("\"write_type\":\"weishaupt\"") != std::string::npos);
+  REQUIRE(exported.find("\"write_encoding\":\"weishaupt\"") !=
+          std::string::npos);
   command_manager.wipeCommands();
 }
 
@@ -507,4 +523,187 @@ TEST_CASE("Unsupported tabular write types are not registered",
   JsonReader reader(row);
   command_manager.insertCommand(Command::fromTabular(reader));
   REQUIRE(command_manager.getCommandCount() == 0);
+}
+
+TEST_CASE(
+    "CommandManager loadCommands rewrites tabular write_type header to "
+    "write_encoding",
+    "[CommandManager]") {
+  command_manager.wipeCommands();
+
+  char path[256];
+  std::snprintf(path, sizeof(path), "%s.%ld", EBUS_COMMANDS_FILE_PATH,
+                static_cast<long>(getpid()));
+
+  const char* tabular_legacy =
+      R"([["key","name","read_cmd","write_cmd","interval","master","fields","write_type"],)"
+      R"(["32","Writer","75502203700500","70502309000500",60,false,)"
+      R"([{"name":"value","profile":"uint16","position":1}],"simple"]])";
+  FILE* f = std::fopen(path, "wb");
+  REQUIRE(f != nullptr);
+  std::fwrite(tabular_legacy, 1, std::strlen(tabular_legacy), f);
+  std::fclose(f);
+
+  REQUIRE(command_manager.loadCommands() > 0);
+  REQUIRE(command_manager.getCommandCount() == 1);
+  const auto* cmd = command_manager.findCommand("32");
+  REQUIRE(cmd != nullptr);
+  REQUIRE(cmd->getWriteEncoding() == command_types::Encoding::simple);
+
+  // The rewritten file carries write_encoding instead of write_type.
+  std::string saved;
+  f = std::fopen(path, "rb");
+  REQUIRE(f != nullptr);
+  char chunk[256];
+  size_t n;
+  while ((n = std::fread(chunk, 1, sizeof(chunk), f)) > 0)
+    saved.append(chunk, n);
+  std::fclose(f);
+  REQUIRE(saved.find("\"write_encoding\"") != std::string::npos);
+  REQUIRE(saved.find("\"write_type\"") == std::string::npos);
+
+  command_manager.wipeCommands();
+}
+
+TEST_CASE("CommandManager loadCommands migrates stored write_type objects",
+          "[CommandManager]") {
+  command_manager.wipeCommands();
+
+  char path[256];
+  std::snprintf(path, sizeof(path), "%s.%ld", EBUS_COMMANDS_FILE_PATH,
+                static_cast<long>(getpid()));
+
+  const char* object_legacy =
+      R"([{"key":"legacy_wcm","name":"WCM","read_cmd":"75502203700500",)"
+      R"("write_cmd":"70502309000500","write_type":"weishaupt","interval":60,)"
+      R"("master":false,"fields":[{"name":"value","profile":"uint16",)"
+      R"("position":1}]}])";
+  FILE* f = std::fopen(path, "wb");
+  REQUIRE(f != nullptr);
+  std::fwrite(object_legacy, 1, std::strlen(object_legacy), f);
+  std::fclose(f);
+
+  REQUIRE(command_manager.loadCommands() > 0);
+  const auto* cmd = command_manager.findCommand("legacy_wcm");
+  REQUIRE(cmd != nullptr);
+  REQUIRE(cmd->getWriteEncoding() == command_types::Encoding::weishaupt);
+
+  // The stored file was rewritten in the new schema as well.
+  std::string saved;
+  f = std::fopen(path, "rb");
+  REQUIRE(f != nullptr);
+  char chunk[256];
+  size_t n;
+  while ((n = std::fread(chunk, 1, sizeof(chunk), f)) > 0)
+    saved.append(chunk, n);
+  std::fclose(f);
+  REQUIRE(saved.find("\"write_encoding\"") != std::string::npos);
+  REQUIRE(saved.find("\"write_type\"") == std::string::npos);
+
+  command_manager.wipeCommands();
+}
+
+TEST_CASE(
+    "CommandManager does not rewrite a legacy file with a rejected record",
+    "[CommandManager]") {
+  command_manager.wipeCommands();
+
+  char path[256];
+  std::snprintf(path, sizeof(path), "%s.%ld", EBUS_COMMANDS_FILE_PATH,
+                static_cast<long>(getpid()));
+
+  // Legacy schema (write_type), one valid object row and one row with an
+  // unsupported write encoding: the rejected record must survive in the
+  // file, so the load may not trigger the one-shot rewrite.
+  static const char* mixed_legacy =
+      R"([{"key":"good","name":"Good","read_cmd":"fe070009","write_cmd":"",)"
+      R"("interval":0,"master":false,"fields":[{"name":"value",)"
+      R"("profile":"uint8","position":1}],"write_type":"simple"},)"
+      R"({"key":"bad","name":"Bad","read_cmd":"fe070009","write_cmd":"",)"
+      R"("interval":0,"master":false,"fields":[{"name":"value",)"
+      R"("profile":"uint8","position":1}],"write_type":"unsupported"}])";
+  FILE* f = std::fopen(path, "wb");
+  REQUIRE(f != nullptr);
+  std::fwrite(mixed_legacy, 1, std::strlen(mixed_legacy), f);
+  std::fclose(f);
+
+  // The valid row loads, the rejected one is skipped in memory only.
+  REQUIRE(command_manager.loadCommands() > 0);
+  REQUIRE(command_manager.getCommandCount() == 1);
+  REQUIRE(command_manager.findCommand("good") != nullptr);
+  REQUIRE(command_manager.findCommand("bad") == nullptr);
+
+  // The stored file is untouched: both records and the legacy schema.
+  const std::string stored = readWholeFile(path);
+  REQUIRE(stored == mixed_legacy);
+  REQUIRE(stored.find("\"write_type\"") != std::string::npos);
+
+  command_manager.wipeCommands();
+}
+
+TEST_CASE("CommandManager saveCommands stages the output and leaves no debris",
+          "[CommandManager]") {
+  command_manager.wipeCommands();
+  command_manager.insertCommand(
+      makeCommand("s1", "Staged", true, false, 1, "uint8", "fe070009"));
+
+  char path[256];
+  char tmp_path[256];
+  std::snprintf(path, sizeof(path), "%s.%ld", EBUS_COMMANDS_FILE_PATH,
+                static_cast<long>(getpid()));
+  std::snprintf(tmp_path, sizeof(tmp_path), "%s.%ld",
+                EBUS_COMMANDS_TMP_FILE_PATH, static_cast<long>(getpid()));
+  std::remove(tmp_path);
+
+  REQUIRE(command_manager.saveCommands() > 0);
+
+  // The staged file was renamed over the final path: fresh content, no
+  // temp file left behind.
+  struct stat file_stat{};
+  REQUIRE(stat(tmp_path, &file_stat) != 0);
+  REQUIRE(stat(path, &file_stat) == 0);
+  const std::string stored = readWholeFile(path);
+  REQUIRE(stored.find("\"s1\"") != std::string::npos);
+  REQUIRE(stored.find("\"write_encoding\"") != std::string::npos);
+
+  command_manager.wipeCommands();
+}
+
+TEST_CASE("CommandManager saveCommands failure leaves the stored file intact",
+          "[CommandManager]") {
+  command_manager.wipeCommands();
+  command_manager.insertCommand(
+      makeCommand("keep", "Keeper", true, false, 1, "uint8", "fe070009"));
+
+  char path[256];
+  char tmp_path[256];
+  std::snprintf(path, sizeof(path), "%s.%ld", EBUS_COMMANDS_FILE_PATH,
+                static_cast<long>(getpid()));
+  std::snprintf(tmp_path, sizeof(tmp_path), "%s.%ld",
+                EBUS_COMMANDS_TMP_FILE_PATH, static_cast<long>(getpid()));
+  std::remove(tmp_path);
+
+  REQUIRE(command_manager.saveCommands() > 0);
+  const std::string original = readWholeFile(path);
+  REQUIRE_FALSE(original.empty());
+
+  // Block the staging name: fopen(tmp, "wb") fails, so the save can
+  // neither touch nor replace the stored file. Cleanup runs before the
+  // assertions so a failure cannot leak the directory into later tests.
+  const bool blocked = ::mkdir(tmp_path, 0700) == 0;
+  command_manager.insertCommand(
+      makeCommand("new", "Newcomer", true, false, 1, "uint8", "fe07000a"));
+  const int64_t result = command_manager.saveCommands();
+  const std::string after = readWholeFile(path);
+  if (blocked) ::rmdir(tmp_path);
+
+  REQUIRE(blocked);
+  REQUIRE(result < 0);
+  REQUIRE(after == original);
+  // Only the in-memory set changed; the stored file kept its record.
+  REQUIRE(command_manager.getCommandCount() == 2);
+  REQUIRE(after.find("\"keep\"") != std::string::npos);
+  REQUIRE(after.find("\"new\"") == std::string::npos);
+
+  command_manager.wipeCommands();
 }
