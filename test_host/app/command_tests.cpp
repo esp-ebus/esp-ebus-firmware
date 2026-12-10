@@ -96,6 +96,61 @@ TEST_CASE("Command evaluate rejects missing fields", "[Command]") {
   REQUIRE(error.find("fields") != std::string_view::npos);
 }
 
+TEST_CASE("Command evaluate rejects field overflow instead of truncating",
+          "[Command]") {
+  // One field past the limit: fromJson() would silently drop it in the
+  // StaticVector, so evaluate() must reject the whole command.
+  std::string fields;
+  for (size_t i = 0; i <= command_types::max_fields; ++i) {
+    if (i > 0) fields += ',';
+    fields += R"({"name":"f)" + std::to_string(i) +
+              R"(","profile":"uint16","position":)" + std::to_string(i + 1) +
+              "}";
+  }
+  std::string json = R"({"key":"01","name":"Too_Many","read_cmd":"fe070009",)"
+                     R"("interval":0,"master":true,"fields":[)" +
+                     fields + "]}";
+
+  JsonReader reader(json);
+  std::string_view error = Command::evaluate(reader);
+  REQUIRE_FALSE(error.empty());
+  REQUIRE(error.find("Too many fields") != std::string_view::npos);
+}
+
+TEST_CASE("Command accepts a field count at the limit", "[Command]") {
+  std::string fields;
+  for (size_t i = 0; i < command_types::max_fields; ++i) {
+    if (i > 0) fields += ',';
+    fields += R"({"name":"f)" + std::to_string(i) +
+              R"(","profile":"uint16","position":)" + std::to_string(i + 1) +
+              "}";
+  }
+  std::string json = R"({"key":"01","name":"At_Limit","read_cmd":"fe070009",)"
+                     R"("interval":0,"master":true,"fields":[)" +
+                     fields + "]}";
+
+  JsonReader reader(json);
+  REQUIRE(Command::evaluate(reader).empty());
+
+  JsonReader reader2(json);
+  Command cmd = Command::fromJson(reader2);
+  REQUIRE(cmd.getFieldCount() == command_types::max_fields);
+}
+
+TEST_CASE("Command field position is not nibble-masked", "[Command]") {
+  // position is a byte offset (1..NN); masking with 0x0F silently turned
+  // position 16 into 0.
+  std::string json =
+      R"({"key":"01","name":"Wide","read_cmd":"fe070009",)"
+      R"("interval":0,"master":true,)"
+      R"("fields":[{"name":"value","profile":"uint16","position":16}]})";
+
+  JsonReader reader(json);
+  Command cmd = Command::fromJson(reader);
+  REQUIRE(cmd.getFieldCount() == 1);
+  REQUIRE(cmd.getFieldPosition(0) == 16);
+}
+
 TEST_CASE("Command toJson serializes fields", "[Command]") {
   std::string json =
       R"({"key":"01","name":"Test","read_cmd":"fe070009","write_cmd":"",)"
