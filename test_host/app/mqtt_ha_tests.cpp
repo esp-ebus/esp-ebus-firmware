@@ -128,11 +128,11 @@ TEST_CASE("MqttHA multi-field discovery follows the payload mode",
     ha.publishComponent(cmd, 1, false);
     REQUIRE(recorder.messages.size() == 2);
     REQUIRE(payloadContains(recorder.messages[0],
-                            R"("state_topic":"ebus/820b80/values/temp01")"));
+                            R"("state_topic":"ebus/820b80/values/02_temp01")"));
     REQUIRE(payloadContains(recorder.messages[0],
                             R"("value_template":"{{value_json.temp01}}")"));
     REQUIRE(payloadContains(recorder.messages[1],
-                            R"("state_topic":"ebus/820b80/values/temp01")"));
+                            R"("state_topic":"ebus/820b80/values/02_temp01")"));
     REQUIRE(payloadContains(recorder.messages[1],
                             R"("value_template":"{{value_json.temp02}}")"));
   }
@@ -143,9 +143,9 @@ TEST_CASE("MqttHA multi-field discovery follows the payload mode",
     ha.publishComponent(cmd, 1, false);
     REQUIRE(recorder.messages.size() == 2);
     REQUIRE(payloadContains(recorder.messages[0],
-                            R"("state_topic":"ebus/820b80/values/temp01")"));
+                            R"("state_topic":"ebus/820b80/values/02_temp01")"));
     REQUIRE(payloadContains(recorder.messages[1],
-                            R"("state_topic":"ebus/820b80/values/temp02")"));
+                            R"("state_topic":"ebus/820b80/values/02_temp02")"));
     REQUIRE(payloadContains(recorder.messages[1],
                             R"("value_template":"{{value_json.value}}")"));
   }
@@ -155,7 +155,7 @@ TEST_CASE("MqttHA multi-field discovery follows the payload mode",
     ha.publishComponent(cmd, 1, false);
     REQUIRE(recorder.messages.size() == 1);
     REQUIRE(payloadContains(recorder.messages[0],
-                            R"("state_topic":"ebus/820b80/values/temp02")"));
+                            R"("state_topic":"ebus/820b80/values/02_temp02")"));
     REQUIRE(payloadContains(recorder.messages[0],
                             R"("value_template":"{{value}}")"));
   }
