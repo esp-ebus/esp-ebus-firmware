@@ -58,7 +58,16 @@ Commands are defined as a JSON array of objects. Each command object specifies a
 
 #### Command Properties
 - **`key`** *(string)*: Unique decimal or hexadecimal identifier for the command (e.g. `"09"` or `"43"`). Used as prefix for HA `unique_id` and MQTT control topic (`ebus/<id>/set/<key>`).
-- **`name`** *(string)*: Command name hierarchy using slashes and underscores (e.g. `"Buffer/Middle_Temperature"`). Generates MQTT value subtopic `ebus/<id>/values/buffer/middle_temperature`.
+- **`name`** *(string)*: Command name. The hand-written `config/*.json` files
+  use a hierarchy with slashes and underscores (e.g.
+  `"Buffer/Middle_Temperature"`), which the runtime snake-cases (lowercase,
+  camelCase word boundaries become `_`, `/` becomes `_`) and joins with the
+  key into the flat MQTT value subtopic `ebus/<id>/values/<key>_<name>` (e.g.
+  `ebus/820b80/values/09_buffer_middle_temperature`) — the `<key>` segment
+  (unique per slave/file/id) disambiguates same-named registers across
+  units. Value topics are flat: no nested subtopics, so wildcard
+  subscriptions like `Buffer/#` are not supported. Home Assistant uses the
+  same topic as the entity `state_topic`.
 - **`read_cmd`** *(hex string)*: Hexadecimal eBUS master read sequence (e.g. `"08b50903290100"`).
 - **`write_cmd`** *(hex string, optional)*: Hexadecimal eBUS master write prefix sequence.
 - **`interval`** *(integer)*: Automatic polling interval in seconds. `0` disables active polling (passive listening only).
