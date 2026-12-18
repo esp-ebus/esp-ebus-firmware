@@ -18,7 +18,7 @@ set(PROJECT_ROOT ${CMAKE_CURRENT_LIST_DIR}/..)
 # ebus source: local working tree when the lib/ebus symlink is present,
 # pinned FetchContent otherwise (CI has no symlink). Keep EBUS_PIN in sync
 # with the lib_deps pin in platformio.ini.
-set(EBUS_PIN 1c9f4f929d6bfb6bd1b23877b4bfbcd5c76f9b75)
+set(EBUS_PIN 917414cd1b6aec5741fca1f1fcd9c69fa6abe08d)
 if(EXISTS ${PROJECT_ROOT}/lib/ebus/CMakeLists.txt)
     set(EBUS_SOURCE_DIR ${PROJECT_ROOT}/lib/ebus)
     # No host utilities in test builds (faster configure/build).
@@ -28,7 +28,7 @@ else()
     include(FetchContent)
     FetchContent_Declare(
         ebus
-        GIT_REPOSITORY https://github.com/yuhu-/ebus.git
+        GIT_REPOSITORY https://github.com/esp-ebus/ebus-lib.git
         GIT_TAG ${EBUS_PIN}
     )
     # No host utilities in test builds (set before MakeAvailable).
