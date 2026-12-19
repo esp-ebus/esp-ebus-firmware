@@ -120,6 +120,7 @@ vm.runInContext(script, context);
         assert.equal(fields.get(id).value, '');
         assert.equal(fields.get(id).defaultValue, '');
     }
+    assert.match(html, /id="mqttPass"[^>]*maxlength="64"/);
 
     const before = posts;
     responseOk = false;

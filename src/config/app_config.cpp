@@ -96,7 +96,8 @@ bool AppConfig::isKnownFlatKey(std::string_view key) {
 
 bool AppConfig::mergeFlatJson(
     std::string_view json,
-    std::vector<std::pair<std::string, std::string>>* unknowns) {
+    std::vector<std::pair<std::string, std::string>>* unknowns,
+    std::string* error) {
   ebus::detail::JsonReader reader(json);
   if (reader.next() != ebus::detail::JsonReader::Token::object_start) {
     return false;
@@ -165,6 +166,13 @@ bool AppConfig::mergeFlatJson(
       } else if (key == "mqttUser") {
         mqtt.user.assign(value);
       } else if (key == "mqttPass") {
+        if (value.size() > Mqtt::max_pass_len) {
+          if (error != nullptr) {
+            *error = "mqttPass exceeds maximum length of " +
+                     std::to_string(Mqtt::max_pass_len) + " characters";
+          }
+          return false;
+        }
         if (!value.empty()) mqtt.pass.assign(value);
       } else if (key == "rootTopic") {
         mqtt.root_topic.assign(value);

@@ -136,7 +136,7 @@
         <div><label for="mqttUser">MQTT User</label></div>
         <div><input id="mqttUser" type="text" class="config"></div>
         <div><label for="mqttPass">MQTT Password</label></div>
-        <div><input id="mqttPass" type="password" class="config" autocomplete="new-password" readonly
+        <div><input id="mqttPass" type="password" class="config" maxlength="64" autocomplete="new-password" readonly
                 onfocus="this.removeAttribute('readonly');"></div>
         <div><label for="rootTopic">Root Topic</label></div>
         <div><input id="rootTopic" type="text" class="config" placeholder="leave empty for ebus/&lt;<LOW_MAC>&gt;/"

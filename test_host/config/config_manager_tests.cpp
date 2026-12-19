@@ -187,3 +187,44 @@ TEST_CASE("Configuration drift JSON closes before the HTTP terminator",
   REQUIRE(failed.chunk_send_calls == 1);
   REQUIRE(failed.chunks.empty());
 }
+
+TEST_CASE("MQTT password roundtrips 32/64 chars and config POST rejects 65",
+          "[config_nvs]") {
+  config_manager.resetConfig();
+
+  const std::string pass32(32, 'p');
+  AppConfig written;
+  written.reset();
+  written.mqtt.pass.assign(pass32);
+  AppConfigLoader loader(config_manager);
+  REQUIRE(loader.save(written) == true);
+
+  AppConfig loaded;
+  REQUIRE(loader.load(loaded) == true);
+  REQUIRE(std::string(loaded.mqtt.pass.c_str()) == pass32);
+
+  const std::string pass64(AppConfig::Mqtt::max_pass_len, 'q');
+  written.mqtt.pass.assign(pass64);
+  REQUIRE(loader.save(written) == true);
+  REQUIRE(loader.load(loaded) == true);
+  REQUIRE(std::string(loaded.mqtt.pass.c_str()) == pass64);
+
+  HostHttpStub::clearRoutes();
+  ConfigManager::registerHandlers();
+  esp_err_t (*handler)(httpd_req_t*) = nullptr;
+  for (const auto& route : HostHttpStub::routes()) {
+    if (route.uri == "/api/v1/app/config" && route.method == HTTP_POST) {
+      handler = route.handler;
+    }
+  }
+  REQUIRE(handler != nullptr);
+
+  const std::string pass65(AppConfig::Mqtt::max_pass_len + 1, 'r');
+  httpd_req_t req{};
+  req.body = R"({"mqttPass":")" + pass65 + R"("})";
+  req.content_len = static_cast<int>(req.body.size());
+  REQUIRE(handler(&req) == ESP_OK);
+  REQUIRE(req.status == "400 Bad Request");
+  REQUIRE(req.final_body.find("max") != std::string::npos);
+  REQUIRE(std::string(ConfigManager::readString("mqttPass")) == pass64);
+}

@@ -145,3 +145,29 @@ TEST_CASE("AppConfig mqttPayload selects the MQTT payload mode",
   REQUIRE(cfg.mqtt.payload_mode == MqttPayloadMode::json_multivalue);
   REQUIRE(AppConfig::isKnownFlatKey("mqttPayload") == true);
 }
+
+TEST_CASE("AppConfig mqttPass accepts up to max_pass_len and rejects longer",
+          "[app_config]") {
+  AppConfig cfg;
+  cfg.reset();
+
+  const std::string pass32(32, 'a');
+  REQUIRE(cfg.mergeFlatJson(R"({"mqttPass":")" + pass32 + R"("})") == true);
+  REQUIRE(std::string(cfg.mqtt.pass.c_str()) == pass32);
+
+  const std::string pass64(AppConfig::Mqtt::max_pass_len, 'b');
+  REQUIRE(cfg.mergeFlatJson(R"({"mqttPass":")" + pass64 + R"("})") == true);
+  REQUIRE(std::string(cfg.mqtt.pass.c_str()) == pass64);
+
+  // Empty password keeps the stored value.
+  REQUIRE(cfg.mergeFlatJson(R"({"mqttPass":""})") == true);
+  REQUIRE(std::string(cfg.mqtt.pass.c_str()) == pass64);
+
+  // Exceeding max_pass_len fails with an error and leaves the value unchanged.
+  const std::string pass65(AppConfig::Mqtt::max_pass_len + 1, 'c');
+  std::string error;
+  REQUIRE(cfg.mergeFlatJson(R"({"mqttPass":")" + pass65 + R"("})", nullptr,
+                            &error) == false);
+  REQUIRE_FALSE(error.empty());
+  REQUIRE(std::string(cfg.mqtt.pass.c_str()) == pass64);
+}

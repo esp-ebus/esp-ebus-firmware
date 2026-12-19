@@ -14,6 +14,7 @@
 
 #include "app/app_limits.hpp"
 #include "app/command_manager.hpp"
+#include "app/detail/mqtt_error.hpp"
 #include "app/ebus_accessor.hpp"
 #include "app/mqtt_ha.hpp"
 #include "app/mqtt_topic.hpp"
@@ -641,7 +642,26 @@ void Mqtt::eventHandler(void* handler_args, esp_event_base_t base,
       logger.debug("[MQTT] Message deleted");
     } break;
     case MQTT_EVENT_ERROR: {
-      logger.error("[MQTT] Error occurred");
+      static_assert(MQTT_ERROR_TYPE_TCP_TRANSPORT == 1);
+      static_assert(MQTT_ERROR_TYPE_CONNECTION_REFUSED == 2);
+      static_assert(MQTT_ERROR_TYPE_SUBSCRIBE_FAILED == 3);
+      static_assert(MQTT_CONNECTION_REFUSE_PROTOCOL == 1);
+      static_assert(MQTT_CONNECTION_REFUSE_ID_REJECTED == 2);
+      static_assert(MQTT_CONNECTION_REFUSE_SERVER_UNAVAILABLE == 3);
+      static_assert(MQTT_CONNECTION_REFUSE_BAD_USERNAME == 4);
+      static_assert(MQTT_CONNECTION_REFUSE_NOT_AUTHORIZED == 5);
+      if (event != nullptr && event->error_handle != nullptr) {
+        const auto* err = event->error_handle;
+        char err_buf[128];
+        app::detail::mqtt::formatError(
+            err_buf, sizeof(err_buf), static_cast<int>(err->error_type),
+            static_cast<int>(err->connect_return_code),
+            static_cast<unsigned int>(err->esp_tls_last_esp_err),
+            err->esp_transport_sock_errno);
+        logger.error(err_buf);
+      } else {
+        logger.error("[MQTT] Error occurred");
+      }
     } break;
     default: {
       logger.warn("[MQTT] Unhandled event " + std::to_string(event_id));

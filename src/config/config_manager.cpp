@@ -413,6 +413,14 @@ bool ConfigManager::writeConfigJson(std::string_view body, std::string& error) {
       std::string key(reader.value());
       if (reader.next() == ebus::detail::JsonReader::Token::string) {
         std::string value(reader.value());
+        // Reject over-length MQTT passwords instead of letting boot truncate
+        // them silently (mirrors AppConfig::mergeFlatJson).
+        if (key == "mqttPass" && value.size() > AppConfig::Mqtt::max_pass_len) {
+          error = "mqttPass exceeds maximum length of " +
+                  std::to_string(AppConfig::Mqtt::max_pass_len) + " characters";
+          ok = false;
+          break;
+        }
         // Keep-on-empty for credentials (mirrors AppConfig::mergeFlatJson):
         // an empty password means "keep the stored one", never "clear it".
         if (value.empty() && (key == "wifiPassword" || key == "mqttPass" ||
