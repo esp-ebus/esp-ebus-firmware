@@ -51,7 +51,9 @@ let stored = { config: {}, fields: metadata };
 let saved;
 let posts = 0;
 let responseOk = true;
+let lastStatus = '';
 const context = vm.createContext({
+    TextEncoder,
     console: { log: console.log, error() { } },
     document: {
         getElementsByClassName() { return [...fields.values()]; },
@@ -61,7 +63,7 @@ const context = vm.createContext({
             return placeholders.get(id);
         },
     },
-    handleHome() { }, setStatus() { },
+    handleHome() { }, setStatus(msg) { lastStatus = msg; },
     async fetch(url, options) {
         if (options?.method === 'POST') {
             posts++;
@@ -120,6 +122,19 @@ vm.runInContext(script, context);
         assert.equal(fields.get(id).value, '');
         assert.equal(fields.get(id).defaultValue, '');
     }
+    assert.doesNotMatch(html, /id="mqttPass"[^>]*maxlength=/);
+
+    // UTF-8 byte validation: 32 'é' (64 bytes) posts, 33 'é' (66 bytes) blocks.
+    const postsBeforeUtf8 = posts;
+    fields.get('mqttPass').value = 'é'.repeat(32);
+    await context.saveConfig();
+    assert.equal(posts, postsBeforeUtf8 + 1);
+    assert.equal(saved.mqttPass, 'é'.repeat(32));
+
+    fields.get('mqttPass').value = 'é'.repeat(33);
+    await context.saveConfig();
+    assert.equal(posts, postsBeforeUtf8 + 1, 'passwords over 64 UTF-8 bytes must not POST');
+    assert.match(lastStatus, /64 bytes/);
 
     const before = posts;
     responseOk = false;

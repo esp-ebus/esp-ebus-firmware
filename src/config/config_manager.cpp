@@ -15,6 +15,7 @@
 #include "app/app.hpp"
 #include "app/app_limits.hpp"
 #include "config/app_config_loader.hpp"
+#include "config/detail/json_string.hpp"
 #include "network/http.hpp"
 #include "network/http_utils.hpp"
 #include "system/device_status.hpp"
@@ -413,6 +414,23 @@ bool ConfigManager::writeConfigJson(std::string_view body, std::string& error) {
       std::string key(reader.value());
       if (reader.next() == ebus::detail::JsonReader::Token::string) {
         std::string value(reader.value());
+        // Decode JSON escapes and reject over-length MQTT passwords instead of
+        // letting boot truncate them silently (mirrors AppConfig::mergeFlatJson).
+        if (key == "mqttPass") {
+          std::string decoded;
+          if (!config::detail::decodeJsonString(value, decoded)) {
+            error = "mqttPass contains an invalid escape sequence";
+            ok = false;
+            break;
+          }
+          if (decoded.size() > AppConfig::Mqtt::max_pass_len) {
+            error = "mqttPass exceeds maximum length of " +
+                    std::to_string(AppConfig::Mqtt::max_pass_len) + " bytes";
+            ok = false;
+            break;
+          }
+          value = std::move(decoded);
+        }
         // Keep-on-empty for credentials (mirrors AppConfig::mergeFlatJson):
         // an empty password means "keep the stored one", never "clear it".
         if (value.empty() && (key == "wifiPassword" || key == "mqttPass" ||

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <ebus/types.hpp>
 #include <string>
@@ -44,10 +45,11 @@ struct AppConfig {
   } bus;
 
   struct Mqtt {
+    static constexpr size_t max_pass_len = 64;
     bool enabled = false;
     ebus::FixedString<64> server;
     ebus::FixedString<32> user;
-    ebus::FixedString<32> pass;
+    ebus::FixedString<max_pass_len + 1> pass;
     ebus::FixedString<32> root_topic;
     MqttPayloadMode payload_mode = MqttPayloadMode::json_multivalue;
   } mqtt;
@@ -74,11 +76,14 @@ struct AppConfig {
    * Unparseable int values leave the current field unchanged.
    * Unknown keys are optionally collected for NVS passthrough storage.
    * @param unknowns Optional out-vector receiving unknown key/value pairs.
-   * @return true if the JSON was an object and all values were strings.
+   * @param error Optional out-string receiving a human-readable error message.
+   * @return true if the JSON was an object, all values were strings, and no
+   *         validated field exceeded its length limit.
    */
   bool mergeFlatJson(
       std::string_view json,
-      std::vector<std::pair<std::string, std::string>>* unknowns = nullptr);
+      std::vector<std::pair<std::string, std::string>>* unknowns = nullptr,
+      std::string* error = nullptr);
 
   /** @brief True if the key is a known flat NVS config key. */
   static bool isKnownFlatKey(std::string_view key);

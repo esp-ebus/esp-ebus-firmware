@@ -459,8 +459,8 @@ bool App::loadConfig() {
 bool App::applyFlatConfigJson(std::string_view body, std::string& error) {
   AppConfig staging = config_;
   std::vector<std::pair<std::string, std::string>> unknowns;
-  if (!staging.mergeFlatJson(body, &unknowns)) {
-    error = "Invalid config JSON";
+  if (!staging.mergeFlatJson(body, &unknowns, &error)) {
+    if (error.empty()) error = "Invalid config JSON";
     return false;
   }
   if (!staging.isValid()) {

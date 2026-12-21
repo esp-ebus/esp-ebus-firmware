@@ -145,3 +145,66 @@ TEST_CASE("AppConfig mqttPayload selects the MQTT payload mode",
   REQUIRE(cfg.mqtt.payload_mode == MqttPayloadMode::json_multivalue);
   REQUIRE(AppConfig::isKnownFlatKey("mqttPayload") == true);
 }
+
+TEST_CASE("AppConfig mqttPass accepts up to max_pass_len and rejects longer",
+          "[app_config]") {
+  AppConfig cfg;
+  cfg.reset();
+
+  const std::string pass32(32, 'a');
+  REQUIRE(cfg.mergeFlatJson(R"({"mqttPass":")" + pass32 + R"("})") == true);
+  REQUIRE(std::string(cfg.mqtt.pass.c_str()) == pass32);
+
+  const std::string pass64(AppConfig::Mqtt::max_pass_len, 'b');
+  REQUIRE(cfg.mergeFlatJson(R"({"mqttPass":")" + pass64 + R"("})") == true);
+  REQUIRE(std::string(cfg.mqtt.pass.c_str()) == pass64);
+
+  // Empty password keeps the stored value.
+  REQUIRE(cfg.mergeFlatJson(R"({"mqttPass":""})") == true);
+  REQUIRE(std::string(cfg.mqtt.pass.c_str()) == pass64);
+
+  // Exceeding max_pass_len fails with an error and leaves the value unchanged.
+  const std::string pass65(AppConfig::Mqtt::max_pass_len + 1, 'c');
+  std::string error;
+  REQUIRE(cfg.mergeFlatJson(R"({"mqttPass":")" + pass65 + R"("})", nullptr,
+                            &error) == false);
+  REQUIRE(error.find("bytes") != std::string::npos);
+  REQUIRE(std::string(cfg.mqtt.pass.c_str()) == pass64);
+
+  // Escaped JSON sequences are decoded before checking length and storing.
+  const std::string escaped64_bs = std::string(63, 'd') + R"(\\)";
+  REQUIRE(cfg.mergeFlatJson(R"({"mqttPass":")" + escaped64_bs + R"("})") ==
+          true);
+  REQUIRE(std::string(cfg.mqtt.pass.c_str()) == std::string(63, 'd') + "\\");
+
+  const std::string escaped64_quote = std::string(63, 'e') + R"(\")";
+  REQUIRE(cfg.mergeFlatJson(R"({"mqttPass":")" + escaped64_quote + R"("})") ==
+          true);
+  REQUIRE(std::string(cfg.mqtt.pass.c_str()) == std::string(63, 'e') + "\"");
+
+  REQUIRE(cfg.mergeFlatJson(R"({"mqttPass":"\u0041\u0042"})") == true);
+  REQUIRE(std::string(cfg.mqtt.pass.c_str()) == "AB");
+
+  // Multi-byte UTF-8: 32 'é' = 64 bytes (accepted), 33 'é' = 66 bytes (rejected).
+  std::string utf8_64;
+  for (int i = 0; i < 32; ++i) utf8_64 += "\xC3\xA9";
+  REQUIRE(cfg.mergeFlatJson(R"({"mqttPass":")" + utf8_64 + R"("})") == true);
+  REQUIRE(std::string(cfg.mqtt.pass.c_str()) == utf8_64);
+
+  std::string utf8_66 = utf8_64 + "\xC3\xA9";
+  error.clear();
+  REQUIRE(cfg.mergeFlatJson(R"({"mqttPass":")" + utf8_66 + R"("})", nullptr,
+                            &error) == false);
+  REQUIRE(error.find("bytes") != std::string::npos);
+  REQUIRE(std::string(cfg.mqtt.pass.c_str()) == utf8_64);
+
+  // Invalid or NUL escape sequences are rejected.
+  error.clear();
+  REQUIRE(cfg.mergeFlatJson(R"({"mqttPass":"bad\xescape"})", nullptr, &error) ==
+          false);
+  REQUIRE_FALSE(error.empty());
+  error.clear();
+  REQUIRE(cfg.mergeFlatJson(R"({"mqttPass":"bad\u0000nul"})", nullptr,
+                            &error) == false);
+  REQUIRE_FALSE(error.empty());
+}

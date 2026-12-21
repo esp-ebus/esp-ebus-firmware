@@ -156,6 +156,7 @@ add_executable(app_tests
     ${CMAKE_CURRENT_SOURCE_DIR}/app/cron_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/app/data_profile_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/app/ha_profile_tests.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/app/mqtt_error_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/app/mqtt_ha_tests.cpp
 )
 target_link_libraries(app_tests PRIVATE
