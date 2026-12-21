@@ -100,7 +100,9 @@
             <button id="btnHome">Home</button>
             <button id="btnDisable">Disable ADC</button>
             <button id="btnRefresh">Run</button>
+            <button id="btnLoadJson">Load JSON</button>
             <button id="btnSaveJson">Save JSON</button>
+            <input id="adcJsonFile" type="file" accept="application/json,.json" hidden>
             <button id="btnZoomIn">Zoom +</button>
             <button id="btnZoomOut">Zoom -</button>
             <button id="btnResetZoom">Reset Zoom</button>
@@ -738,12 +740,10 @@
                     lastCaptureStartMillis = Number.isFinite(captureStartMillisHdr) && captureStartMillisHdr > 0
                         ? captureStartMillisHdr
                         : 0;
-                    lastRawJson = JSON.stringify({
-                        raw: true,
-                        sample_rate: sampleRate,
-                        samples_per_channel: samplesHdr,
-                        channels: getSelectedChannels()
-                    });
+                    lastRawJson = JSON.stringify(buildAdcJsonSnapshot(
+                        rateHdr,
+                        samplesHdr
+                    ), null, 2);
 
                     decodeUartOnChannel1();
                     decodeUartOnChannel3();
@@ -795,17 +795,136 @@
             await updateAdcState();
         }
 
+        function buildAdcJsonSnapshot(rate, samplesPerChannelValue) {
+            const channelValues = {};
+            let longest = 0;
+            for (let ch = 0; ch < 5; ch++) {
+                const values = currentChannelData[ch] || [];
+                if (values.length > 0) {
+                    channelValues[String(ch)] = values;
+                    longest = Math.max(longest, values.length);
+                }
+            }
+            return {
+                adapter: 'esp-eBus',
+                format: 'esp32c3-ch12c3-le16',
+                sample_rate: rate,
+                samples_per_channel: Number.isFinite(samplesPerChannelValue) && samplesPerChannelValue > 0
+                    ? samplesPerChannelValue
+                    : longest,
+                channels: channelValues
+            };
+        }
+
         function saveJson() {
-            if (!lastRawJson || lastRawJson.length === 0) {
+            let longest = 0;
+            let populatedChannels = 0;
+            for (let ch = 0; ch < 5; ch++) {
+                const values = currentChannelData[ch] || [];
+                if (values.length > 0) {
+                    populatedChannels++;
+                    longest = Math.max(longest, values.length);
+                }
+            }
+            if (populatedChannels === 0 || longest === 0) {
                 setStatus('No JSON data to save');
                 return;
             }
+            const snapshot = buildAdcJsonSnapshot(lastEffectiveSampleRate, longest);
+            lastRawJson = JSON.stringify(snapshot, null, 2);
             downloadTextFile(lastRawJson, 'adc.json', 'application/json');
+            setStatus(`Saved JSON (${populatedChannels} channel${populatedChannels === 1 ? '' : 's'}, ${longest} samples)`);
+        }
+
+        function loadAdcJsonFile(file) {
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = () => {
+                try {
+                    const obj = JSON.parse(String(reader.result || ''));
+                    const source = obj.channels;
+                    if (!source || typeof source !== 'object') {
+                        throw new Error('JSON has no channels object');
+                    }
+
+                    stopLiveStream();
+                    currentChannelData = [[], [], [], [], []];
+                    let loadedChannels = [];
+
+                    if (Array.isArray(source)) {
+                        for (let ch = 0; ch < source.length && ch < 5; ch++) {
+                            if (Array.isArray(source[ch])) {
+                                currentChannelData[ch] = source[ch].map(Number).filter(Number.isFinite);
+                                if (currentChannelData[ch].length) loadedChannels.push(ch);
+                            }
+                        }
+                    } else {
+                        Object.keys(source).forEach(key => {
+                            const match = String(key).match(/^(\d+)/);
+                            if (!match) return;
+                            const ch = parseInt(match[1], 10);
+                            if (ch < 0 || ch > 4 || !Array.isArray(source[key])) return;
+                            currentChannelData[ch] = source[key].map(Number).filter(Number.isFinite);
+                            if (currentChannelData[ch].length) loadedChannels.push(ch);
+                        });
+                    }
+
+                    if (loadedChannels.length === 0) {
+                        throw new Error('JSON contains no numeric channel arrays');
+                    }
+
+                    const loadedRate = parseInt(obj.sample_rate, 10);
+                    if (isFinite(loadedRate) && loadedRate > 0) {
+                        sampleRate = clamp(loadedRate, 600, 200000);
+                        lastEffectiveSampleRate = sampleRate;
+                        document.getElementById('sampleRate').value = sampleRate;
+                    }
+
+                    let longest = 0;
+                    loadedChannels.forEach(ch => {
+                        longest = Math.max(longest, currentChannelData[ch].length);
+                    });
+                    samplesPerChannel = longest;
+                    document.getElementById('sampleCount').value = longest;
+
+                    document.querySelectorAll('.channelSelect').forEach(el => {
+                        el.checked = loadedChannels.includes(parseInt(el.value, 10));
+                    });
+
+                    zoomX = 1;
+                    viewStartIndex = null;
+                    hoverInfo = null;
+                    lastCaptureStartMillis = 0;
+                    lastCaptureEndEpochMs = 0;
+                    lastNtpSynced = false;
+                    lastCaptureChannelCount = loadedChannels.length;
+                    lastUart1Decode = null;
+                    lastUart3Decode = null;
+                    decodeUartOnChannel1();
+                    decodeUartOnChannel3();
+                    lastRawJson = JSON.stringify(obj);
+                    drawChart();
+                    setStatus(`Loaded JSON: ${file.name} (${loadedChannels.length} channel${loadedChannels.length === 1 ? '' : 's'}, ${longest} samples)`);
+                } catch (err) {
+                    console.error(err);
+                    setStatus(`ADC JSON load error: ${err.message || err}`);
+                } finally {
+                    document.getElementById('adcJsonFile').value = '';
+                }
+            };
+            reader.onerror = () => setStatus(`ADC JSON load error: ${reader.error?.message || 'file read failed'}`);
+            reader.readAsText(file);
         }
 
         document.getElementById('btnHome').addEventListener('click', handleHome);
         document.getElementById('btnDisable').addEventListener('click', disableAdc);
         document.getElementById('btnRefresh').addEventListener('click', handleAdc);
+        document.getElementById('btnLoadJson').addEventListener('click', () => {
+            document.getElementById('adcJsonFile').click();
+        });
+        document.getElementById('adcJsonFile').addEventListener('change', (event) => {
+            loadAdcJsonFile(event.target.files && event.target.files[0]);
+        });
         document.getElementById('btnSaveJson').addEventListener('click', saveJson);
         document.getElementById('btnZoomIn').addEventListener('click', () => zoomAt(0.5, 1.2));
         document.getElementById('btnZoomOut').addEventListener('click', () => zoomAt(0.5, 1 / 1.2));
