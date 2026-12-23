@@ -2,26 +2,26 @@
 
 These files extend the command export from 2026-10-31 14:03:55. They use the
 same JSON array and compact, one-command-per-line layout as `../wtc25a/wtc25a.json`.
-Together they contain 30 commands, including 12 writable commands. Load the
+Together they contain 43 commands, including 12 writable commands. Load the
 boiler file and whichever heating circuits are present:
 
 | File | Contents | Commands | Writable |
 |---|---|---|---|
-| [`wtc60-boiler.json`](wtc60-boiler.json) | Shared boiler, outside and hot-water measurements | 4 | 0 |
-| [`wtc60-hc2.json`](wtc60-hc2.json) | Downstairs heating circuit | 9 | 4 |
-| [`wtc60-hc3.json`](wtc60-hc3.json) | Upstairs heating circuit | 9 | 4 |
-| [`wtc60-hc4.json`](wtc60-hc4.json) | Underfloor heating circuit | 8 | 4 |
+| [`wtc60-boiler.json`](wtc60-boiler.json) | Shared boiler, outside and hot-water measurements | 9 | 0 |
+| [`wtc60-hc2.json`](wtc60-hc2.json) | Circuit 2 | 13 | 4 |
+| [`wtc60-hc3.json`](wtc60-hc3.json) | Circuit 3 | 13 | 4 |
+| [`wtc60-hc4.json`](wtc60-hc4.json) | Circuit 4 | 8 | 4 |
 
 Each file is independently uploadable. Keys are unique across the four files;
 the adapter merges them into one command set. There is no combined JSON file
 to maintain alongside these definitions. Splitting the files does not reduce
 runtime memory when all circuits are loaded.
 
-| Circuit | Location | WCM-FS read slave | WCM-FS write master | Mixer |
-|---|---|---|---|---|
-| 2 | Downstairs | `75` | `70` | `51` |
-| 3 | Upstairs | `f5` | `f0` | `52` |
-| 4 | Underfloor heating | `1c` | `17` | `53` |
+| Circuit | WCM-FS read slave | WCM-FS write master | Mixer |
+|---|---|---|---|
+| 2 | `75` | `70` | `51` |
+| 3 | `f5` | `f0` | `52` |
+| 4 | `1c` | `17` | `53` |
 
 Addresses and circuit numbers are installation-specific. This is a WTC-60 with
 WCM-FS controllers, WCM-EM mixers and an official app connected through WCM-COM
@@ -94,14 +94,60 @@ Celsius; clients must not multiply them by ten themselves.
 | `hcN_flow` | Measured flow temperature | Read only | Circuits 2/3: `5014` response, position 3, DATA2B; circuit 4: mixer `53`, `0x000f`, INT16 /10 | Passive / 30 s |
 | `hcN_operating_level` | Current operating level | Read only, circuits **2 and 3 only** | `5014` master, position 1, UINT8 | Passive |
 
+HC2 and HC3 use the same command keys, order, field definitions and passive
+mode. Both expose supply limits as `hcN_supply_min` and `hcN_supply_max`, using
+registers `0x012b` and `0x0028`, INT16 /10, and limits of 8–82 °C. Their
+circuit-specific captured read frames are preserved; both use `interval` 0.
+
 Passive fields use the firmware's one-based payload positions. No circuit 4
 `5014` status telegram was identified, so no `hc4_operating_level` command is
 invented. Use its selected mode and active room setpoint to inspect its settings;
 a selected time program alone does not tell you which operating level is active.
 
-The four exported boiler commands are preserved: `wtc_flow` and `wtc_flue`
-actively read boiler temperatures every 10 seconds; `wtc_dhw` and `wtc_outside`
-decode the passive `500a` broadcast.
+The boiler commands decode the passive `500a` broadcast into status, operating
+phase, flags, temperatures, outside temperature and trend. The controller's
+`0507` telegrams decode demand, requested temperature, pressure, output degree
+and hot-water setpoint.
+`wtc_flow` and `wtc_flue` actively read boiler temperatures every 10 seconds;
+`wtc_dhw` and `wtc_outside` remain available as before.
+
+Standard eBUS services are not duplicated in these WTC-60 command files.
+The library already collects `0704` slave identification replies for the
+Devices page and implements the `07ff` sign-of-life response to an existence
+inquiry. After a device scan, check the Devices page for manufacturer, device
+ID, software version and hardware version. The standard identification layout
+starts with a one-byte manufacturer code followed by a five-character device
+ID; the manufacturer is not a five-character ASCII field.
+
+The captured `fe 07 04` identification broadcasts and `fe 07 00 09` bus-time
+frame are left to generic diagnostics. Their payloads need to be checked
+against the shared eBUS layouts before adding decoded definitions. Named
+logging for payload-free telegrams is a separate firmware feature; this
+configuration does not require a `command_manager` change. No additional
+Weishaupt-specific identification service comparable to Vaillant's `b509`
+identification requests has been established from these observations.
+
+The `500a` flag bytes are retained as hex: byte 3 bit 3 is flame, bits 4/5 are
+gas valves, bit 6 is pump and bit 7 is error; byte 4 bit 1 is summer/winter and
+bit 7 is heating/DHW selection. The upstream definitions identify the remaining
+bits as unknown. Unlabelled `0902` reads and the boiler's `085003018b` response
+are omitted because their meanings are not confirmed. Passive `0903` captures
+for undocumented parameter IDs are omitted as well.
+
+The same log captures seven `0903` writes each on circuits 2 and 3. Registers
+`0x0a20`, `0x0285`, `0x0973`, `0x0141` and `0x09b1` have observed values `0`,
+`0`, `2`, `2` and `180`, but their meanings are unconfirmed and their capture
+commands are not included. Supply-temperature writes to `0x0028` and `0x012b`
+are retained as decoded INT16 /10 captures: 65.0 °C maximum and 8.0 °C minimum.
+
+These mappings were cross-checked against the upstream
+[`f6..sc.csv`](https://github.com/J0EK3R/ebusd-configuration-weishaupt/blob/master/weishaupt/f6..sc.csv),
+[`51..hc2.csv`](https://github.com/J0EK3R/ebusd-configuration-weishaupt/blob/master/weishaupt/51..hc2.csv)
+and [`hc.expert.inc`](https://github.com/J0EK3R/ebusd-configuration-weishaupt/blob/master/weishaupt/hc.expert.inc)
+definitions, plus the independent
+[WTC-OB telegram notes](https://github.com/B-o-r-i-s-M/Weishaupt-WTC-OB-ebusd-Home-Assistant/blob/main/docs/03-protokoll.md).
+Those projects cover different installations and models, so only matching
+service layouts, parameters and field types are reused here.
 
 ## Selected operating mode: valid write values
 
@@ -170,8 +216,10 @@ may currently run at normal or reduced level. Other byte values are undocumented
 
 ## Verification limits
 
-- Existing temperature commands, addresses, intervals and limits are preserved.
-  The circuit 4 presence name is corrected to `Circuit_4_Underfloor_heating`.
+- HC2 and HC3 have matching command keys, order, and field definitions. Supply
+  reads are passive on both; circuit-specific read frames are preserved.
+  Unconfirmed parameter reads and write captures, plus the `085003018b` response,
+  are omitted. Command names use abstract circuit numbers, not room locations.
 - Normal/reduced setpoint writes were captured for all three circuits during the
   earlier investigation. Circuit 2 mode and presence writes were captured through
   the official app; this is protocol evidence, not a test of adapter-issued writes.
@@ -193,11 +241,17 @@ Use firmware with the Weishaupt encoder described in
 profiles are built in. Temperature fields use the built-in HA profiles
 `sensor_temperature` and `number_temperature`; no profile overlays are required.
 
-Each compact JSON file fits the 8192-byte HTTP body limit. Loading all four uses 30 of the configured
-96 command slots, 12 of 16 write slots, and 9 of 16 field-override slots. Its
-unique keys, names and field names occupy 1900 of the 2048 string-pool bytes on
-a fresh load. Additional commands and older names retained in the runtime pool
-also consume that space; reboot after saving a replacement set if needed.
+Each compact JSON file fits the 8192-byte HTTP body limit. Loading all four uses
+43 of the configured 96 command slots, 12 of 16 write slots, and 13 of 16
+field-override slots. Its 106 unique keys, names and field names occupy 2704
+bytes, including terminating NUL bytes, in the string pool on a fresh load.
+The PR base (`a3a5a59`) provides only 2048 bytes, so the complete command set
+still requires a separate StringPool-capacity increase; 8192 bytes accommodates
+these strings. The buffer size is hardcoded in `include/system/string_pool.hpp`;
+increasing command-capacity flags in `platformio.ini` alone does not enlarge it.
+This WTC-60 change does not include the capacity increase.
+Additional commands and older names retained in the runtime pool also consume
+space; reboot after saving a replacement set if needed.
 
 Upload merges commands by key; it does not remove unrelated existing commands.
 To load this complete installation, run from the repository root:
