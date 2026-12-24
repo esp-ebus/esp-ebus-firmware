@@ -37,6 +37,7 @@
   {"name": "float32_kelvin", "datatype": "FLOAT32", "unit": "K", "divider": 1, "digits": 1, "min": 0, "max": 0},
   {"name": "uint8", "datatype": "UINT8", "unit": "", "divider": 1, "digits": 0, "min": 0, "max": 0},
   {"name": "uint16", "datatype": "UINT16", "unit": "", "divider": 1, "digits": 0, "min": 0, "max": 0},
+  {"name": "uint16_div10", "datatype": "UINT16", "unit": "", "divider": 10, "digits": 1, "min": 0, "max": 0},
   {"name": "uint32", "datatype": "UINT32", "unit": "", "divider": 1, "digits": 0, "min": 0, "max": 0},
   {"name": "uint32_kwh", "datatype": "UINT32", "unit": "kWh", "divider": 1, "digits": 2, "min": 0, "max": 0},
   {"name": "uint8_kw", "datatype": "UINT8", "unit": "kW", "divider": 1, "digits": 1, "min": 0, "max": 0},
