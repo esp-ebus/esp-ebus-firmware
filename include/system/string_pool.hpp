@@ -8,6 +8,10 @@
 #include <mutex>
 #include <string_view>
 
+#ifndef EBUS_STRING_POOL_BUFFER_SIZE
+#define EBUS_STRING_POOL_BUFFER_SIZE 2048
+#endif
+
 class StringPool {
  public:
   static StringPool& instance();
@@ -49,7 +53,7 @@ class StringPool {
 
  private:
   static constexpr size_t max_strings_ = 255;
-  static constexpr size_t buffer_size_ = 2048;
+  static constexpr size_t buffer_size_ = EBUS_STRING_POOL_BUFFER_SIZE;
 
   mutable std::mutex mutex_;
   char buffer_[buffer_size_]{};
