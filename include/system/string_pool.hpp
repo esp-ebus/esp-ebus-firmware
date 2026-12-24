@@ -12,6 +12,10 @@
 #define EBUS_STRING_POOL_BUFFER_SIZE 2048
 #endif
 
+#ifndef EBUS_STRING_POOL_MAX_STRINGS
+#define EBUS_STRING_POOL_MAX_STRINGS 255
+#endif
+
 class StringPool {
  public:
   static StringPool& instance();
@@ -52,8 +56,10 @@ class StringPool {
   }
 
  private:
-  static constexpr size_t max_strings_ = 255;
+  static constexpr size_t max_strings_ = EBUS_STRING_POOL_MAX_STRINGS;
   static constexpr size_t buffer_size_ = EBUS_STRING_POOL_BUFFER_SIZE;
+  static_assert(max_strings_ > 0 && max_strings_ <= 255,
+                "StringPool IDs support between 1 and 255 strings.");
 
   mutable std::mutex mutex_;
   char buffer_[buffer_size_]{};
