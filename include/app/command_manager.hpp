@@ -20,7 +20,7 @@ using CommandChangedCallback = std::function<void(Command* command)>;
 using MatchingCommands = ebus::StaticVector<Command*, 16>;
 
 struct FieldOverride {
-  uint8_t key_id = 0;
+  uint16_t key_id = 0;
   uint8_t field_idx = 0;
   float min_override = std::numeric_limits<float>::quiet_NaN();
   float max_override = std::numeric_limits<float>::quiet_NaN();
@@ -75,11 +75,11 @@ class CommandManager {
   size_t getWriteCmdCount() const;
 
   // Min/Max override storage (separate from Command to save memory)
-  float getFieldMinOverride(uint8_t key_id, size_t field_idx) const;
-  float getFieldMaxOverride(uint8_t key_id, size_t field_idx) const;
-  void setFieldMinOverride(uint8_t key_id, size_t field_idx, float min_val);
-  void setFieldMaxOverride(uint8_t key_id, size_t field_idx, float max_val);
-  void removeFieldOverrides(uint8_t key_id);
+  float getFieldMinOverride(uint16_t key_id, size_t field_idx) const;
+  float getFieldMaxOverride(uint16_t key_id, size_t field_idx) const;
+  void setFieldMinOverride(uint16_t key_id, size_t field_idx, float min_val);
+  void setFieldMaxOverride(uint16_t key_id, size_t field_idx, float max_val);
+  void removeFieldOverrides(uint16_t key_id);
   void clearFieldOverrides();
 
  private:

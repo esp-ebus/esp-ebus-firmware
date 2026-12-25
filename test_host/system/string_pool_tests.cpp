@@ -10,10 +10,10 @@
 // test case using unique keys to stay independent of execution order.
 TEST_CASE("StringPool interns and looks up strings", "[string_pool]") {
   StringPool& pool = StringPool::instance();
-  const uint8_t base = pool.count();
+  const uint16_t base = pool.count();
 
-  const uint8_t id1 = pool.intern("__test_key_alpha__");
-  const uint8_t id2 = pool.intern("__test_key_beta__");
+  const uint16_t id1 = pool.intern("__test_key_alpha__");
+  const uint16_t id2 = pool.intern("__test_key_beta__");
   REQUIRE(id1 != 0);
   REQUIRE(id2 != 0);
   REQUIRE(id1 != id2);
@@ -23,7 +23,7 @@ TEST_CASE("StringPool interns and looks up strings", "[string_pool]") {
 
   REQUIRE(std::string(pool.lookup(id1)) == "__test_key_alpha__");
   REQUIRE(std::string(pool.lookup(id2)) == "__test_key_beta__");
-  REQUIRE(pool.count() == static_cast<uint8_t>(base + 2));
+  REQUIRE(pool.count() == static_cast<uint16_t>(base + 2));
 
   // Empty and out-of-range lookups are safe.
   REQUIRE(pool.intern("") == 0);
@@ -33,13 +33,16 @@ TEST_CASE("StringPool interns and looks up strings", "[string_pool]") {
 TEST_CASE("StringPool keeps existing IDs valid when its index capacity is full",
           "[string_pool]") {
   StringPool pool;
-  for (unsigned i = 0; i < 255; ++i) {
+  constexpr unsigned capacity = EBUS_STRING_POOL_MAX_STRINGS;
+  for (unsigned i = 0; i < capacity; ++i) {
     REQUIRE(pool.intern(std::to_string(i)) == i + 1);
   }
   REQUIRE(pool.intern("overflow") == 0);
-  REQUIRE(pool.count() == 255);
-  for (unsigned i = 0; i < 255; ++i) {
-    REQUIRE(pool.lookup(static_cast<uint8_t>(i + 1)) == std::to_string(i));
+  REQUIRE(pool.count() == capacity);
+  REQUIRE(pool.intern(std::to_string(254)) == 255);
+  REQUIRE(pool.intern(std::to_string(255)) == 256);
+  for (unsigned i = 0; i < capacity; ++i) {
+    REQUIRE(pool.lookup(static_cast<uint16_t>(i + 1)) == std::to_string(i));
     REQUIRE(pool.intern(std::to_string(i)) == i + 1);
   }
 }
