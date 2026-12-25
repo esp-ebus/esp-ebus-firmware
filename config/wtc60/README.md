@@ -2,30 +2,32 @@
 
 These files extend the command export from 2026-10-31 14:03:55. They use the
 same JSON array and compact, one-command-per-line layout as `../wtc25a/wtc25a.json`.
-Together they contain 43 commands, including 12 writable commands. Load the
+Together they contain 52 commands, including 21 writable commands. Load the
 boiler file and whichever heating circuits are present:
 
 | File | Contents | Commands | Writable |
 |---|---|---|---|
 | [`wtc60-boiler.json`](wtc60-boiler.json) | Shared boiler, outside and hot-water measurements | 9 | 0 |
-| [`wtc60-hc2.json`](wtc60-hc2.json) | Circuit 2 | 13 | 4 |
-| [`wtc60-hc3.json`](wtc60-hc3.json) | Circuit 3 | 13 | 4 |
-| [`wtc60-hc4.json`](wtc60-hc4.json) | Circuit 4 | 8 | 4 |
+| [`wtc60-hc2.json`](wtc60-hc2.json) | Circuit 2 | 16 | 7 |
+| [`wtc60-hc3.json`](wtc60-hc3.json) | Circuit 3 | 16 | 7 |
+| [`wtc60-hc4.json`](wtc60-hc4.json) | Circuit 4 | 11 | 7 |
 
 Each file is independently uploadable. Keys are unique across the four files;
 the adapter merges them into one command set. There is no combined JSON file
 to maintain alongside these definitions. Splitting the files does not reduce
 runtime memory when all circuits are loaded.
 
-| Circuit | WCM-FS read slave | WCM-FS write master | Mixer |
+| Circuit | Settings read responder | Write master | Mixer |
 |---|---|---|---|
-| 2 | `75` | `70` | `51` |
-| 3 | `f5` | `f0` | `52` |
-| 4 | `1c` | `17` | `53` |
+| 2 | WCM-FS `75` | `70` | `51` |
+| 3 | WCM-FS `f5` | `f0` | `52` |
+| 4 | Module `1c` (no FS) | `17` | `53` |
 
 Addresses and circuit numbers are installation-specific. This is a WTC-60 with
-WCM-FS controllers, WCM-EM mixers and an official app connected through WCM-COM
-Home. Do not substitute the WTC25-A's `35 0902` / `35 0903` commands: this set
+WCM-FS units on circuits 2 and 3, WCM-EM modules on all three circuits, and an
+official app connected through WCM-COM Home. Circuit 4 has no WCM-FS; `1c`
+answers its controller-parameter reads, while `53` provides its measured mixer
+flow. Do not substitute the WTC25-A's `35 0902` / `35 0903` commands: this set
 reads controller parameters with `5022` and writes them with `5023`.
 
 ## Keys and parameter numbers
@@ -86,6 +88,9 @@ Celsius; clients must not multiply them by ten themselves.
 |---|---|---|---|---|
 | `hcN_normal` | Stored normal room setpoint | Read/write, 5–30 °C | `0x0005`, INT16 /10 | 60 s |
 | `hcN_reduced` | Stored reduced room setpoint | Read/write, 5–30 °C | `0x0008`, INT16 /10 | 60 s |
+| `hcN_heating_curve_slope` | Heating curve slope | Read/write, unitless /10 | `0x010e`, UINT16 /10 | 300 s |
+| `hcN_frost_protection` | Room frost-protection setpoint | Read/write, °C | `0x0a14`, INT16 /10 | 300 s |
+| `hcN_summer_winter_changeover` | Summer/winter changeover temperature | Read/write, °C | `0x0116`, INT16 /10 | 300 s |
 | `hcN_operating_mode` | Selected operating mode | Read/write, discrete values below | `0x0112`, UINT16 | 30 s |
 | `hcN_presence_override` | Temporary presence override | Read/write, 0 or 1 | `0x006d`, UINT16 | 30 s |
 | `hcN_room_set` | Currently active room setpoint | Read only | `0x0012`, INT16 /10 | 60 s |
@@ -93,6 +98,23 @@ Celsius; clients must not multiply them by ten themselves.
 | `hcN_flow_set` | Target flow temperature | Read only | Circuits 2/3: `5014` master, position 2, DATA2B; circuit 4: controller `0x0004`, INT16 /10 | Passive / 60 s |
 | `hcN_flow` | Measured flow temperature | Read only | Circuits 2/3: `5014` response, position 3, DATA2B; circuit 4: mixer `53`, `0x000f`, INT16 /10 | Passive / 30 s |
 | `hcN_operating_level` | Current operating level | Read only, circuits **2 and 3 only** | `5014` master, position 1, UINT8 | Passive |
+
+The 2026-12-24 HC4 capture read and wrote parameter `0x010e` (raw 50, 55, 50:
+slope 5.0, 5.5, 5.0), `0x0a14` (frost protection 10.0 °C) and `0x0116`
+(summer/winter changeover 20.0 °C). In that installation circuit 4 has no
+WCM-FS: address `1c` identifies as a module and answers these settings, while
+the recorded traffic at mixer address `53` does not establish that it answers
+them. HC2 and HC3 have WCM-FS units at `75` and `f5`; their definitions use the
+corresponding FS register interface, not the EM modules' addresses. The
+independent heating-curve analysis notes that, when an FS is paired, its own
+slope and setpoints are the active values rather than the EM's copies. HC2/HC3
+settings therefore follow the shared FS parameter layout, but their new
+read/write mappings have not yet been independently verified on this
+installation. The capture records WCM-COM writes, not adapter-issued writes.
+See the
+[WTC-60 capture](https://github.com/aghulas/weishaupt-ebus/blob/89227e6/evidence/wtc60-sw1200-third-party-log.md)
+and
+[heating-curve analysis](https://github.com/aghulas/weishaupt-ebus/blob/89227e6/evidence/heating-curve.md).
 
 HC2 and HC3 use the same command keys, order, field definitions and passive
 mode. Both expose supply limits as `hcN_supply_min` and `hcN_supply_max`, using
@@ -242,14 +264,13 @@ profiles are built in. Temperature fields use the built-in HA profiles
 `sensor_temperature` and `number_temperature`; no profile overlays are required.
 
 Each compact JSON file fits the 8192-byte HTTP body limit. Loading all four uses
-43 of the configured 96 command slots, 12 of 16 write slots, and 13 of 16
-field-override slots. Its 106 unique keys, names and field names occupy 2704
+52 of the configured 96 command slots, 21 of 24 write slots, and 13 of 16
+field-override slots. Its 124 unique keys, names and field names occupy 3364
 bytes, including terminating NUL bytes, in the string pool on a fresh load.
-The PR base (`a3a5a59`) provides only 2048 bytes, so the complete command set
-still requires a separate StringPool-capacity increase; 8192 bytes accommodates
-these strings. The buffer size is hardcoded in `include/system/string_pool.hpp`;
-increasing command-capacity flags in `platformio.ini` alone does not enlarge it.
-This WTC-60 change does not include the capacity increase.
+The string pool is sized to 8192 bytes to accommodate these strings and leave
+room for other commands. Its buffer size is hardcoded in
+`include/system/string_pool.hpp`; increasing command-capacity flags in
+`platformio.ini` alone does not enlarge it.
 Additional commands and older names retained in the runtime pool also consume
 space; reboot after saving a replacement set if needed.
 
