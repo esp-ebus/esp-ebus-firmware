@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <mutex>
 #include <string_view>
 
@@ -20,11 +21,11 @@ class StringPool {
  public:
   static StringPool& instance();
 
-  uint8_t intern(std::string_view str) {
+  uint16_t intern(std::string_view str) {
     if (str.empty() || str.size() > 255) return 0;
     std::lock_guard<std::mutex> lock(mutex_);
 
-    for (uint8_t i = 0; i < count_; i++) {
+    for (uint16_t i = 0; i < count_; i++) {
       if (lengths_[i] == str.size() &&
           std::memcmp(buffer_ + offsets_[i], str.data(), str.size()) == 0) {
         return i + 1;
@@ -40,17 +41,17 @@ class StringPool {
     offsets_[count_] = buffer_offset_;
     lengths_[count_] = str.size();
     buffer_offset_ += str.size() + 1;
-    return static_cast<uint8_t>(count_++ + 1);
+    return static_cast<uint16_t>(count_++ + 1);
   }
 
-  std::string_view lookup(uint8_t id) const {
+  std::string_view lookup(uint16_t id) const {
     std::lock_guard<std::mutex> lock(mutex_);
     if (id == 0 || id > count_) return {};
-    const uint8_t idx = id - 1;
+    const uint16_t idx = id - 1;
     return std::string_view(buffer_ + offsets_[idx], lengths_[idx]);
   }
 
-  uint8_t count() const {
+  uint16_t count() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return count_;
   }
@@ -58,14 +59,18 @@ class StringPool {
  private:
   static constexpr size_t max_strings_ = EBUS_STRING_POOL_MAX_STRINGS;
   static constexpr size_t buffer_size_ = EBUS_STRING_POOL_BUFFER_SIZE;
-  static_assert(max_strings_ > 0 && max_strings_ <= 255,
-                "StringPool IDs support between 1 and 255 strings.");
+  static_assert(max_strings_ > 0 &&
+                    max_strings_ <= std::numeric_limits<uint16_t>::max(),
+                "StringPool IDs support between 1 and 65535 strings.");
+  static_assert(buffer_size_ > 0 &&
+                    buffer_size_ <= std::numeric_limits<uint16_t>::max(),
+                "StringPool buffer size must fit in its 16-bit offsets.");
 
   mutable std::mutex mutex_;
   char buffer_[buffer_size_]{};
   uint16_t offsets_[max_strings_]{};
   uint8_t lengths_[max_strings_]{};
-  uint8_t count_ = 0;
+  uint16_t count_ = 0;
   uint16_t buffer_offset_ = 0;
 };
 

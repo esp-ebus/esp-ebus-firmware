@@ -128,7 +128,7 @@ void CommandManager::removeCommand(std::string_view key) {
   std::lock_guard<std::recursive_mutex> lock(mutex_);
   for (size_t i = 0; i < commands_.size(); i++) {
     if (std::string_view(commands_[i].getKey()) == key) {
-      uint8_t removed_key_id = commands_[i].getKeyId();
+      uint16_t removed_key_id = commands_[i].getKeyId();
       if (command_removed_callback_) command_removed_callback_(&commands_[i]);
       commands_.erase(commands_.begin() + i);
       removeFieldOverrides(removed_key_id);
@@ -617,7 +617,7 @@ size_t CommandManager::getWriteCmdCount() const {
 namespace {
 template <size_t Capacity>
 FieldOverride* findOverride(ebus::StaticVector<FieldOverride, Capacity>& pool,
-                            uint8_t key_id, size_t field_idx) {
+                            uint16_t key_id, size_t field_idx) {
   for (size_t i = 0; i < pool.size(); ++i) {
     if (pool[i].key_id == key_id && pool[i].field_idx == field_idx) {
       return &pool[i];
@@ -628,7 +628,7 @@ FieldOverride* findOverride(ebus::StaticVector<FieldOverride, Capacity>& pool,
 
 template <size_t Capacity>
 const FieldOverride* findOverride(
-    const ebus::StaticVector<FieldOverride, Capacity>& pool, uint8_t key_id,
+    const ebus::StaticVector<FieldOverride, Capacity>& pool, uint16_t key_id,
     size_t field_idx) {
   for (size_t i = 0; i < pool.size(); ++i) {
     if (pool[i].key_id == key_id && pool[i].field_idx == field_idx) {
@@ -639,7 +639,7 @@ const FieldOverride* findOverride(
 }
 }  // namespace
 
-float CommandManager::getFieldMinOverride(uint8_t key_id,
+float CommandManager::getFieldMinOverride(uint16_t key_id,
                                           size_t field_idx) const {
   std::lock_guard<std::recursive_mutex> lock(mutex_);
   auto* o =
@@ -647,7 +647,7 @@ float CommandManager::getFieldMinOverride(uint8_t key_id,
   return o ? o->min_override : std::numeric_limits<float>::quiet_NaN();
 }
 
-float CommandManager::getFieldMaxOverride(uint8_t key_id,
+float CommandManager::getFieldMaxOverride(uint16_t key_id,
                                           size_t field_idx) const {
   std::lock_guard<std::recursive_mutex> lock(mutex_);
   auto* o =
@@ -655,7 +655,7 @@ float CommandManager::getFieldMaxOverride(uint8_t key_id,
   return o ? o->max_override : std::numeric_limits<float>::quiet_NaN();
 }
 
-void CommandManager::setFieldMinOverride(uint8_t key_id, size_t field_idx,
+void CommandManager::setFieldMinOverride(uint16_t key_id, size_t field_idx,
                                          float min_val) {
   std::lock_guard<std::recursive_mutex> lock(mutex_);
   auto* o =
@@ -672,7 +672,7 @@ void CommandManager::setFieldMinOverride(uint8_t key_id, size_t field_idx,
   field_overrides_.push_back(entry);
 }
 
-void CommandManager::setFieldMaxOverride(uint8_t key_id, size_t field_idx,
+void CommandManager::setFieldMaxOverride(uint16_t key_id, size_t field_idx,
                                          float max_val) {
   std::lock_guard<std::recursive_mutex> lock(mutex_);
   auto* o =
@@ -689,7 +689,7 @@ void CommandManager::setFieldMaxOverride(uint8_t key_id, size_t field_idx,
   field_overrides_.push_back(entry);
 }
 
-void CommandManager::removeFieldOverrides(uint8_t key_id) {
+void CommandManager::removeFieldOverrides(uint16_t key_id) {
   std::lock_guard<std::recursive_mutex> lock(mutex_);
   for (size_t i = field_overrides_.size(); i-- > 0;) {
     if (field_overrides_[i].key_id == key_id) {
@@ -806,7 +806,7 @@ void CommandManager::deserializeCommands(FILE* file) {
       row_reader.reset();
       if (row_reader.next() == ebus::detail::JsonReader::Token::array_start) {
         if (row_reader.next() == ebus::detail::JsonReader::Token::string) {
-          uint8_t kid = StringPool::instance().intern(row_reader.value());
+          uint16_t kid = StringPool::instance().intern(row_reader.value());
           if (kid != 0) removeFieldOverrides(kid);
         }
       }
@@ -832,7 +832,7 @@ void CommandManager::deserializeCommands(FILE* file) {
             ebus::detail::JsonReader::Token::object_start) {
           row_reader.findKey("key");
           if (row_reader.next() == ebus::detail::JsonReader::Token::string) {
-            uint8_t kid = StringPool::instance().intern(row_reader.value());
+            uint16_t kid = StringPool::instance().intern(row_reader.value());
             if (kid != 0) removeFieldOverrides(kid);
           }
         }
