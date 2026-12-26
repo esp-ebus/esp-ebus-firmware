@@ -4,7 +4,12 @@
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <cerrno>
 #include <cstdint>
+#include <string>
+
+#include "bridge/bus_type.hpp"
+#include "bridge/client.hpp"
 
 void decode(int first, int second, uint8_t (&data)[2]);
 void encode(uint8_t command, uint8_t value, uint8_t (&frame)[2]);
@@ -85,6 +90,26 @@ TEST_CASE("Enhanced bridge command parser accepts raw and encoded commands",
     REQUIRE(command[0] == 0x0B);
     REQUIRE(command[1] == 0xD2);
   }
+
+  SECTION("two-byte command split across reads waits without disconnecting") {
+    SocketPair sockets;
+    uint8_t frame[2]{};
+    encode(0x02, 0xF1, frame);
+
+    writeBytes(sockets.peer(), &frame[0], 1);
+    uint8_t command[2]{};
+    REQUIRE_FALSE(readCmd(&sockets.client(), command));
+    REQUIRE(sockets.client() >= 0);
+
+    // Polling again before the second byte arrives keeps the socket open.
+    REQUIRE_FALSE(readCmd(&sockets.client(), command));
+    REQUIRE(sockets.client() >= 0);
+
+    writeBytes(sockets.peer(), &frame[1], 1);
+    REQUIRE(readCmd(&sockets.client(), command));
+    REQUIRE(command[0] == 0x02);
+    REQUIRE(command[1] == 0xF1);
+  }
 }
 
 TEST_CASE(
@@ -113,14 +138,96 @@ TEST_CASE(
             "second command signature error");
   }
 
-  SECTION("encoded command is missing its second byte") {
+  SECTION("split second byte has an invalid signature") {
+    SocketPair sockets;
+    const uint8_t first = 0xC4;
+    const uint8_t bad_second = 0x40;
+    writeBytes(sockets.peer(), &first, 1);
+
+    uint8_t command[2]{};
+    REQUIRE_FALSE(readCmd(&sockets.client(), command));
+    REQUIRE(sockets.client() >= 0);
+
+    writeBytes(sockets.peer(), &bad_second, 1);
+    REQUIRE_FALSE(readCmd(&sockets.client(), command));
+    REQUIRE(sockets.client() == -1);
+    REQUIRE(readPeerMessage(sockets.peer()) ==
+            "second command signature error");
+  }
+
+  SECTION("encoded command is missing its second byte on EOF") {
+    SocketPair sockets;
+    const uint8_t first = 0xC4;
+    writeBytes(sockets.peer(), &first, 1);
+    REQUIRE(::shutdown(sockets.peer(), SHUT_WR) == 0);
+
+    uint8_t command[2]{};
+    REQUIRE_FALSE(readCmd(&sockets.client(), command));
+    REQUIRE(sockets.client() == -1);
+    REQUIRE(readPeerMessage(sockets.peer()) == "second command missing");
+  }
+
+  SECTION("buffered first byte reports missing second byte on later EOF") {
     SocketPair sockets;
     const uint8_t first = 0xC4;
     writeBytes(sockets.peer(), &first, 1);
 
     uint8_t command[2]{};
     REQUIRE_FALSE(readCmd(&sockets.client(), command));
+    REQUIRE(sockets.client() >= 0);
+
+    REQUIRE(::shutdown(sockets.peer(), SHUT_WR) == 0);
+    REQUIRE_FALSE(readCmd(&sockets.client(), command));
     REQUIRE(sockets.client() == -1);
     REQUIRE(readPeerMessage(sockets.peer()) == "second command missing");
+  }
+}
+
+TEST_CASE("Bridge client handlers drain sockets without FIONREAD",
+          "[bridge][client_protocol]") {
+  SECTION("plain client drains incoming bytes via socketAvailable") {
+    SocketPair sockets;
+    const uint8_t payload[] = {0x10, 0x20, 0x30};
+    writeBytes(sockets.peer(), payload, sizeof(payload));
+
+    handleClient(&sockets.client());
+
+    uint8_t peek = 0;
+    errno = 0;
+    REQUIRE(::recv(sockets.client(), &peek, 1, MSG_PEEK | MSG_DONTWAIT) == -1);
+    REQUIRE((errno == EAGAIN || errno == EWOULDBLOCK));
+  }
+
+  SECTION("enhanced client handles INIT and split START commands") {
+    clearArbitrationClient();
+    SocketPair sockets;
+
+    uint8_t init_frame[2]{};
+    encode(0x00, 0x00, init_frame);  // CMD_INIT
+    writeBytes(sockets.peer(), init_frame, sizeof(init_frame));
+    handleClientEnhanced(&sockets.client());
+
+    uint8_t expected_resp[2]{};
+    encode(resetted, 0x00, expected_resp);
+    uint8_t actual_resp[2]{};
+    REQUIRE(::read(sockets.peer(), actual_resp, sizeof(actual_resp)) == 2);
+    REQUIRE(actual_resp[0] == expected_resp[0]);
+    REQUIRE(actual_resp[1] == expected_resp[1]);
+
+    uint8_t start_frame[2]{};
+    encode(0x02, 0x31, start_frame);  // CMD_START 0x31
+    writeBytes(sockets.peer(), &start_frame[0], 1);
+    handleClientEnhanced(&sockets.client());
+    REQUIRE(sockets.client() >= 0);
+
+    uint8_t requested_addr = 0;
+    REQUIRE(arbitrationRequested(requested_addr) == -1);
+
+    writeBytes(sockets.peer(), &start_frame[1], 1);
+    handleClientEnhanced(&sockets.client());
+    REQUIRE(arbitrationRequested(requested_addr) == sockets.client());
+    REQUIRE(requested_addr == 0x31);
+
+    clearArbitrationClient();
   }
 }
