@@ -15,6 +15,13 @@ TEST_CASE("DataProfile lookup finds known entries", "[data_profile]") {
   REQUIRE(pressure != nullptr);
   REQUIRE(std::string(pressure->unit) == "bar");
   REQUIRE(pressure->divider == 1000.0f);
+
+  const DataProfile* scalar = findDataProfile("uint16_div10");
+  REQUIRE(scalar != nullptr);
+  REQUIRE(std::string(scalar->datatype) == "UINT16");
+  REQUIRE(std::string(scalar->unit).empty());
+  REQUIRE(scalar->divider == 10.0f);
+  REQUIRE(scalar->digits == 1);
 }
 
 TEST_CASE("DataProfile lookup rejects unknown names", "[data_profile]") {

@@ -9,6 +9,7 @@
 #include <lwip/sockets.h>
 #include <lwip/tcp.h>
 
+#include <atomic>
 #include <cerrno>
 #include <cstring>
 
@@ -128,8 +129,83 @@ bool isSocketConnected(int client_fd) {
   return errno == EWOULDBLOCK || errno == EAGAIN;
 }
 
+constexpr int32_t kNoPendingEntry = -1;
+std::atomic<int32_t> pending_first_bytes[MAX_WIFI_CLIENTS] = {
+    kNoPendingEntry, kNoPendingEntry, kNoPendingEntry, kNoPendingEntry};
+
+int32_t packPendingFirstByte(int client_fd, uint8_t byte) {
+  return (static_cast<int32_t>(client_fd) << 8) | static_cast<int32_t>(byte);
+}
+
+int unpackPendingFd(int32_t entry) { return entry >> 8; }
+
+uint8_t unpackPendingByte(int32_t entry) {
+  return static_cast<uint8_t>(entry & 0xFF);
+}
+
+int takePendingFirstByte(int client_fd) {
+  if (client_fd < 0) return -1;
+  for (auto& slot : pending_first_bytes) {
+    int32_t entry = slot.load(std::memory_order_relaxed);
+    if (entry != kNoPendingEntry && unpackPendingFd(entry) == client_fd) {
+      if (slot.compare_exchange_strong(entry, kNoPendingEntry,
+                                       std::memory_order_acq_rel,
+                                       std::memory_order_relaxed)) {
+        return unpackPendingByte(entry);
+      }
+    }
+  }
+  return -1;
+}
+
+bool storePendingFirstByte(int client_fd, uint8_t byte) {
+  if (client_fd < 0) return false;
+  const int32_t packed = packPendingFirstByte(client_fd, byte);
+  for (auto& slot : pending_first_bytes) {
+    int32_t entry = slot.load(std::memory_order_relaxed);
+    if (entry != kNoPendingEntry && unpackPendingFd(entry) == client_fd) {
+      slot.store(packed, std::memory_order_release);
+      return true;
+    }
+  }
+  for (auto& slot : pending_first_bytes) {
+    int32_t expected = kNoPendingEntry;
+    if (slot.compare_exchange_strong(expected, packed,
+                                     std::memory_order_acq_rel,
+                                     std::memory_order_relaxed)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+void clearPendingFirstByte(int client_fd) {
+  if (client_fd < 0) return;
+  for (auto& slot : pending_first_bytes) {
+    int32_t entry = slot.load(std::memory_order_relaxed);
+    if (entry != kNoPendingEntry && unpackPendingFd(entry) == client_fd) {
+      slot.compare_exchange_strong(entry, kNoPendingEntry,
+                                   std::memory_order_acq_rel,
+                                   std::memory_order_relaxed);
+    }
+  }
+}
+
+enum class SocketReadResult { ok, would_block, closed_or_error };
+
+SocketReadResult socketReadByteNonBlocking(int client_fd, uint8_t& byte) {
+  if (client_fd < 0) return SocketReadResult::closed_or_error;
+  const int result = recv(client_fd, &byte, 1, MSG_DONTWAIT);
+  if (result == 1) return SocketReadResult::ok;
+  if (result < 0 && (errno == EWOULDBLOCK || errno == EAGAIN)) {
+    return SocketReadResult::would_block;
+  }
+  return SocketReadResult::closed_or_error;
+}
+
 void closeSocket(int& client_fd) {
   if (client_fd >= 0) {
+    clearPendingFirstByte(client_fd);
     shutdown(client_fd, SHUT_RDWR);
     close(client_fd);
     client_fd = -1;
@@ -138,11 +214,9 @@ void closeSocket(int& client_fd) {
 
 int socketAvailable(int client_fd) {
   if (client_fd < 0) return 0;
-  int pending = 0;
-  if (lwip_ioctl(client_fd, FIONREAD, &pending) == 0) {
-    return pending;
-  }
-  return 0;
+  uint8_t byte = 0;
+  const int result = recv(client_fd, &byte, 1, MSG_PEEK | MSG_DONTWAIT);
+  return result > 0 ? result : 0;
 }
 
 int socketReadByte(int client_fd, int flags = MSG_DONTWAIT) {
@@ -222,6 +296,7 @@ bool handleNewClient(int server_fd, int clients[]) {
   for (i = 0; i < MAX_WIFI_CLIENTS; i++) {
     if (!isSocketConnected(clients[i])) {
       closeSocket(clients[i]);
+      clearPendingFirstByte(client_fd);
       clients[i] = client_fd;
       int no_delay = 1;
       setsockopt(clients[i], IPPROTO_TCP, TCP_NODELAY, &no_delay,
@@ -247,7 +322,8 @@ bool handleNewClient(int server_fd, int clients[]) {
 }
 
 void handleClient(const int* client_fd) {
-  while (socketAvailable(*client_fd) && bus.availableForWrite() > 0) {
+  if (client_fd == nullptr || *client_fd < 0) return;
+  while (bus.availableForWrite() > 0 && socketAvailable(*client_fd)) {
     // working char by char is not very efficient
     const int value = socketReadByte(*client_fd);
     if (value < 0) break;
@@ -321,18 +397,22 @@ void processCmd(const int* client_fd, uint8_t c, uint8_t d) {
 }
 
 bool readCmd(int* client_fd, uint8_t (&data)[2]) {
-  int b, b2;
+  if (client_fd == nullptr || *client_fd < 0) return false;
 
-  b = socketReadByte(*client_fd);
-
+  int b = takePendingFirstByte(*client_fd);
   if (b < 0) {
-    // available and read -1 ???
-    return false;
+    uint8_t first = 0;
+    const SocketReadResult first_res =
+        socketReadByteNonBlocking(*client_fd, first);
+    if (first_res != SocketReadResult::ok) {
+      return false;
+    }
+    b = first;
   }
 
   if (b < 0b10000000) {
     data[0] = cmd_send;
-    data[1] = b;
+    data[1] = static_cast<uint8_t>(b);
     return true;
   }
 
@@ -344,9 +424,19 @@ bool readCmd(int* client_fd, uint8_t (&data)[2]) {
     return false;
   }
 
-  b2 = socketReadByte(*client_fd);
+  uint8_t second = 0;
+  const SocketReadResult second_res =
+      socketReadByteNonBlocking(*client_fd, second);
+  if (second_res == SocketReadResult::would_block) {
+    if (!storePendingFirstByte(*client_fd, static_cast<uint8_t>(b))) {
+      DEBUG_LOG("second command missing\n");
+      socketWriteString(*client_fd, "second command missing");
+      closeSocket(*client_fd);
+    }
+    return false;
+  }
 
-  if (b2 < 0) {
+  if (second_res != SocketReadResult::ok) {
     // second command missing
     DEBUG_LOG("second command missing\n");
     socketWriteString(*client_fd, "second command missing");
@@ -354,7 +444,7 @@ bool readCmd(int* client_fd, uint8_t (&data)[2]) {
     return false;
   }
 
-  if ((b2 & 0b11000000) != 0b10000000) {
+  if ((second & 0b11000000) != 0b10000000) {
     // second command signature error
     DEBUG_LOG("second command signature error\n");
     socketWriteString(*client_fd, "second command signature error");
@@ -362,16 +452,15 @@ bool readCmd(int* client_fd, uint8_t (&data)[2]) {
     return false;
   }
 
-  decode(b, b2, data);
+  decode(b, second, data);
   return true;
 }
 
 void handleClientEnhanced(int* client_fd) {
-  while (socketAvailable(*client_fd)) {
-    uint8_t data[2];
-    if (readCmd(client_fd, data)) {
-      processCmd(client_fd, data[0], data[1]);
-    }
+  if (client_fd == nullptr || *client_fd < 0) return;
+  uint8_t data[2];
+  while (readCmd(client_fd, data)) {
+    processCmd(client_fd, data[0], data[1]);
   }
 }
 

@@ -26,7 +26,7 @@ inline constexpr size_t max_fields = COMMAND_MAX_FIELDS;
 #endif
 
 struct FieldRef {
-  uint8_t name_id = 0;
+  uint16_t name_id = 0;
   uint8_t profile_idx = 0;
   uint8_t position = 0;
   // Home Assistant - per-field (0 = no HA profile)
@@ -61,7 +61,7 @@ class Command {
   void setData(ebus::ByteView data);
 
   std::string_view getKey() const;
-  uint8_t getKeyId() const;
+  uint16_t getKeyId() const;
   std::string_view getName() const;
   ebus::ByteView getReadCmd() const;
 
@@ -138,8 +138,8 @@ class Command {
   uint32_t last_ = 0;
   PollSequence data_;
 
-  uint8_t key_id_ = 0;
-  uint8_t name_id_ = 0;
+  uint16_t key_id_ = 0;
+  uint16_t name_id_ = 0;
   PollSequence read_cmd_ = {};
   uint8_t write_cmd_idx_ =
       0;  // 0 = none, 1-based index into CommandMmanager::write_cmds_

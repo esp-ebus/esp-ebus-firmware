@@ -28,7 +28,7 @@ struct LogRequestItem {
   // key_id != 0: decoded command log request (existing path).
   // key_id == 0: raw protocol event, logged as-is (master hex + optional
   // slave hex), whether or not it matches a configured command.
-  uint8_t key_id = 0;
+  uint16_t key_id = 0;
   // Per-side views (CRC/ACK excluded) peak at 21/17 bytes; model_capacity
   // (24) matches ErrorEntry/ProtocolEvent holding the same views.
   ebus::StaticSequence<ebus::detail::SequenceLimits::model_capacity> master;
@@ -111,7 +111,7 @@ void SystemMonitor::stop() {
 void SystemMonitor::enqueueLogRequest(std::string_view key) {
   if (log_queue_ == nullptr) return;
 
-  uint8_t key_id = StringPool::instance().intern(key);
+  uint16_t key_id = StringPool::instance().intern(key);
   if (key_id == 0) return;
 
   LogRequestItem req{};
