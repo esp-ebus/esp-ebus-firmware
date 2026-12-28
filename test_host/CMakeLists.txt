@@ -69,6 +69,9 @@ target_link_libraries(host_test_settings INTERFACE ebus)
 add_library(system_test_support STATIC
     ${PROJECT_ROOT}/src/system/string_pool.cpp
 )
+target_compile_definitions(system_test_support PUBLIC
+    EBUS_STRING_POOL_MAX_STRINGS=512
+)
 target_link_libraries(system_test_support PUBLIC host_test_settings)
 
 add_library(app_host_stubs STATIC

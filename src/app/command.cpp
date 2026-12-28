@@ -113,7 +113,7 @@ std::string_view Command::getKey() const {
   return StringPool::instance().lookup(key_id_);
 }
 
-uint8_t Command::getKeyId() const { return key_id_; }
+uint16_t Command::getKeyId() const { return key_id_; }
 
 std::string_view Command::getName() const {
   return StringPool::instance().lookup(name_id_);
