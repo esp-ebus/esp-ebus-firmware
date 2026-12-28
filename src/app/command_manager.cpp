@@ -167,12 +167,16 @@ Command* CommandManager::findCommand(uint16_t poll_id) {
   return nullptr;
 }
 
-MatchingCommands CommandManager::findPassiveCommands(ebus::ByteView master) {
+MatchingCommands CommandManager::findMatchingCommands(
+    ebus::ByteView master, CommandActivityFilter activity_filter) {
   std::lock_guard<std::recursive_mutex> lock(mutex_);
   MatchingCommands result;
   for (size_t i = 0; i < commands_.size(); i++) {
     Command* cmd = &commands_[i];
-    if (cmd->getActive()) continue;
+    if (activity_filter == CommandActivityFilter::active && !cmd->getActive())
+      continue;
+    if (activity_filter == CommandActivityFilter::inactive && cmd->getActive())
+      continue;
     if (cmd->matches(master)) {
       if (!result.push_back(cmd)) break;
     }
@@ -506,8 +510,11 @@ void CommandManager::updateData(const ebus::ProtocolInfo& info) {
     return;
   }
 
-  MatchingCommands matching_commands = findPassiveCommands(info.master_view);
-  for (Command* cmd : matching_commands) update(cmd, info);
+  MatchingCommands matching_commands =
+      findMatchingCommands(info.master_view, CommandActivityFilter::both);
+  for (Command* cmd : matching_commands) {
+    update(cmd, info);
+  }
 }
 
 void CommandManager::fetchValues(const ebus::JsonChunkVisitor& visitor) const {

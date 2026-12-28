@@ -19,6 +19,8 @@ using CommandChangedCallback = std::function<void(Command* command)>;
 
 using MatchingCommands = ebus::StaticVector<Command*, 16>;
 
+enum class CommandActivityFilter { active, inactive, both };
+
 struct FieldOverride {
   uint16_t key_id = 0;
   uint8_t field_idx = 0;
@@ -42,7 +44,8 @@ class CommandManager {
 
   Command* findCommand(std::string_view key);
   Command* findCommand(uint16_t poll_id);
-  MatchingCommands findPassiveCommands(ebus::ByteView master);
+  MatchingCommands findMatchingCommands(
+      ebus::ByteView master, CommandActivityFilter activity_filter);
 
   int64_t loadCommands();
   int64_t loadCommandsFrom(const char* path);

@@ -201,23 +201,34 @@ TEST_CASE("Command profile names resolve correctly after rename", "[Command]") {
   REQUIRE(cmd.getFieldDatatype(0) == ebus::DataType::data2b);
 }
 
-TEST_CASE("CommandManager findPassiveCommands matches passive read_cmd",
+TEST_CASE("CommandManager findMatchingCommands filters by activity",
           "[CommandManager]") {
   command_manager.wipeCommands();
-  Command cmd1 =
-      makeCommand("01", "Match", false, true, 1, "uint8", "fe070009");
-  command_manager.insertCommand(cmd1);
-
-  Command cmd2 =
-      makeCommand("02", "NoMatch", false, true, 1, "uint8", "080b09010a00");
-  command_manager.insertCommand(cmd2);
+  command_manager.insertCommand(
+      makeCommand("01", "ActiveMatch", true, true, 1, "uint8", "fe070009"));
+  command_manager.insertCommand(
+      makeCommand("02", "InactiveMatch", false, true, 1, "uint8", "fe070009"));
+  command_manager.insertCommand(
+      makeCommand("03", "NoMatch", false, true, 1, "uint8", "080b09010a00"));
 
   uint8_t master_bytes[] = {0x10, 0xfe, 0x07, 0x00, 0x09};
   ebus::ByteView master(master_bytes, 5);
 
-  auto matches = command_manager.findPassiveCommands(master);
-  REQUIRE(matches.size() == 1);
-  REQUIRE(matches[0]->getKey() == "01");
+  auto active_matches = command_manager.findMatchingCommands(
+      master, CommandActivityFilter::active);
+  REQUIRE(active_matches.size() == 1);
+  REQUIRE(active_matches[0]->getKey() == "01");
+
+  auto inactive_matches = command_manager.findMatchingCommands(
+      master, CommandActivityFilter::inactive);
+  REQUIRE(inactive_matches.size() == 1);
+  REQUIRE(inactive_matches[0]->getKey() == "02");
+
+  auto all_matches =
+      command_manager.findMatchingCommands(master, CommandActivityFilter::both);
+  REQUIRE(all_matches.size() == 2);
+  REQUIRE(all_matches[0]->getKey() == "01");
+  REQUIRE(all_matches[1]->getKey() == "02");
 }
 
 TEST_CASE("CommandManager updateData sets data", "[CommandManager]") {
@@ -236,6 +247,29 @@ TEST_CASE("CommandManager updateData sets data", "[CommandManager]") {
 
   Command* found = command_manager.findCommand("01");
   REQUIRE(found->getData().size() > 0);
+}
+
+TEST_CASE("CommandManager passive observations update active data and refresh "
+          "its poll time",
+          "[CommandManager]") {
+  command_manager.wipeCommands();
+  Command cmd = makeCommand("01", "Test", true, false, 1, "uint8", "fe070009");
+  cmd.setLast(42);
+  command_manager.insertCommand(cmd);
+
+  uint8_t master_bytes[] = {0xff, 0xfe, 0x07, 0x00, 0x09};
+  uint8_t slave_bytes[] = {0x05, 0x36, 0x31, 0x00, 0x17, 0x1f};
+  ebus::ProtocolInfo info{};
+  info.session_id = 7;
+  info.master_view = ebus::ByteView(master_bytes, sizeof(master_bytes));
+  info.slave_view = ebus::ByteView(slave_bytes, sizeof(slave_bytes));
+  command_manager.updateData(info);
+
+  Command* found = command_manager.findCommand("01");
+  REQUIRE(found != nullptr);
+  REQUIRE(found->getData().size() == 5);
+  REQUIRE(found->getLast() != 42);
+  REQUIRE(found->getSessionId() == 7);
 }
 
 TEST_CASE("CommandManager updateData stores full payload for position>1",
